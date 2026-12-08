@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Atelier Messagerie impôts",
+  "short_name": "Atelier Messagerie",
+  "version": "1.0.0",
+  "description": "Messages non lus de la messagerie impots.gouv.fr pour un portefeuille de dossiers, exports PDF et CSV, outils cfspro. Mise à jour automatique depuis GitHub.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmPG4nSzSLInZqllABLGZXSDDh1PKu1I1AkqZTeKmnk44xYjYx1DBXm1SnUEclZ3fuJkMb/up57qpLsesslUFVS1ouqzmQQCMTm5TWc69+g9hFpgr5dD1IQcH0mRjEP40jmmLkZpmVj1IuaM3xBAjo0zo6qx0aRQ5a42XJXoUS4R8l1+zVMXdbSVdS0Jo3fqngCPZmXd1SdS+1v+3gSIWw9jOh+if1ekcF35H+Ze0CkmXCEfvBlyUVnwHIuN1NpGY2VFLHjlT75eeOEGOW4j8Nq29xjO/TPhLQRVJamXJFGbF+xhDBD1587Z2GouoAUaz6ZVSLvqHovFi3b5U2JOR6QIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "userScripts",
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "downloads",
+    "downloads.open",
+    "scripting",
+    "notifications",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.impots.gouv.fr/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Atelier Messagerie impôts",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

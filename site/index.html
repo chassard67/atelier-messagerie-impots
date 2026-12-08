@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier Messagerie impôts — Installation</title>
+<style>
+  :root { --v:#5b45f5; --o:#f97316; --ink:#1f2430; --mut:#6b7280; --line:#e6e8ef; --bg:#f6f7fb; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui,Segoe UI,Arial,sans-serif; }
+  .wrap { max-width:880px; margin:0 auto; padding:0 20px 80px; }
+  header { background:var(--v); color:#fff; }
+  .head-in { max-width:880px; margin:0 auto; padding:26px 20px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .logo { width:52px; height:52px; border-radius:12px; background:#fff; color:var(--v); display:flex; align-items:center; justify-content:center; font:800 20px system-ui; flex:none; }
+  header h1 { margin:0; font-size:24px; }
+  header p { margin:2px 0 0; opacity:.9; font-size:15px; }
+  .dl { margin-left:auto; }
+  .btn { display:inline-flex; align-items:center; gap:8px; background:var(--o); color:#fff; text-decoration:none; font-weight:700; border-radius:10px; padding:12px 18px; box-shadow:0 6px 16px rgba(249,115,22,.35); }
+  .btn.small { background:#fff; color:var(--v); box-shadow:none; border:1px solid #d7d9e6; padding:8px 12px; font-weight:600; }
+  .lead { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin:26px 0; }
+  .lead b { color:var(--v); }
+  .toc { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 0; }
+  .toc a { font-size:13px; color:var(--v); text-decoration:none; border:1px solid #dcdcf5; border-radius:20px; padding:3px 10px; }
+  .step { background:#fff; border:1px solid var(--line); border-radius:14px; padding:22px; margin:18px 0; }
+  .step h2 { margin:0 0 8px; font-size:19px; display:flex; align-items:center; gap:12px; }
+  .num { flex:none; width:30px; height:30px; border-radius:50%; background:var(--v); color:#fff; display:flex; align-items:center; justify-content:center; font:700 15px system-ui; }
+  .step h2 .num.opt { background:var(--o); }
+  .step p { margin:8px 0; }
+  .fig { margin:14px 0 4px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fbfbfe; }
+  .fig svg { display:block; width:100%; height:auto; }
+  .cap { font-size:13px; color:var(--mut); margin:6px 2px 0; }
+  code, .path { background:#eef0f7; border-radius:6px; padding:1px 6px; font-family:Consolas,Menlo,monospace; font-size:14px; }
+  .note { border-left:4px solid var(--o); background:#fff8f1; padding:10px 14px; border-radius:0 10px 10px 0; margin:12px 0; font-size:15px; }
+  .note b { color:#b45309; }
+  .edge { border-left:4px solid #0b7; background:#f0fbf6; padding:10px 14px; border-radius:0 10px 10px 0; margin:12px 0; font-size:15px; }
+  .edge b { color:#087; }
+  table { border-collapse:collapse; width:100%; margin:10px 0; font-size:15px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .badge { display:inline-block; font:700 12px system-ui; color:#fff; border-radius:6px; padding:1px 7px; }
+  ul { margin:8px 0; padding-left:22px; }
+  footer { color:var(--mut); font-size:13px; margin-top:34px; border-top:1px solid var(--line); padding-top:16px; }
+  footer table { max-width:460px; }
+  kbd { background:#fff; border:1px solid #c7c9d6; border-bottom-width:2px; border-radius:6px; padding:1px 6px; font:13px Consolas,monospace; }
+  @media(max-width:560px){ .dl{margin-left:0;width:100%} .btn{width:100%;justify-content:center} }
+</style>
+</head>
+<body>
+<header>
+  <div class="head-in">
+    <div class="logo">📬</div>
+    <div>
+      <h1>Atelier Messagerie impôts</h1>
+      <p>Installer l'extension sur Google&nbsp;Chrome ou Microsoft&nbsp;Edge — environ 5&nbsp;minutes</p>
+    </div>
+    <div class="dl"><a class="btn" href="atelier-messagerie-impots-extension.zip">⬇ Télécharger l'extension (v{{EXT_VERSION}})</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="lead">
+    <b>Atelier Messagerie impôts</b> ajoute des outils à l'<b>espace professionnel impots.gouv.fr</b> (messages non lus de tout le portefeuille, export PDF des conversations, export CSV, liste compacte des dossiers…). Elle s'installe en « mode développeur » et se met ensuite à jour toute seule.
+    <div class="toc">
+      <a href="#prerequis">Prérequis</a>
+      <a href="#etape1">1. Télécharger</a>
+      <a href="#etape2">2. Décompresser</a>
+      <a href="#etape3">3. Chrome</a>
+      <a href="#etape3bis">3 bis. Edge</a>
+      <a href="#etape4">4. Sélectionner le dossier</a>
+      <a href="#etape5">5. Scripts utilisateur</a>
+      <a href="#etape6">6. Épingler</a>
+      <a href="#etape7">7. Mise à jour auto</a>
+      <a href="#verif">Vérification</a>
+    </div>
+  </div>
+
+  <div class="note" id="prerequis"><b>Avant de commencer.</b> Il faut <b>Google Chrome</b> ou <b>Microsoft Edge</b> à jour (version 120 minimum). Les étapes 1, 2 et 4 à 7 sont communes ; l'étape 3 diffère selon le navigateur (<b>étape 3</b> pour Chrome, <b>étape 3 bis</b> pour Edge — faites celle qui vous concerne).</div>
+
+  <!-- ÉTAPE 1 -->
+  <section class="step" id="etape1">
+    <h2><span class="num">1</span> Télécharger l'extension</h2>
+    <p>Cliquez sur le bouton ci-dessous (ou en haut de page) pour récupérer le fichier <code>atelier-messagerie-impots-extension.zip</code>.</p>
+    <p><a class="btn" href="atelier-messagerie-impots-extension.zip">⬇ Télécharger l'extension (v{{EXT_VERSION}})</a></p>
+    <p class="cap">Le fichier arrive dans votre dossier <span class="path">Téléchargements</span>.</p>
+  </section>
+
+  <!-- ÉTAPE 2 -->
+  <section class="step" id="etape2">
+    <h2><span class="num">2</span> Décompresser dans vos Documents</h2>
+    <p>Dans l'explorateur de fichiers, créez le dossier <span class="path">Documents\AtelierMessagerie\extension</span>, puis <b>extrayez-y tout le contenu du zip</b> (clic droit sur le zip → <i>Extraire tout…</i>).</p>
+    <p><b>Gardez toujours ce même dossier</b> : les mises à jour s'y feront automatiquement.</p>
+    <div class="fig">
+      <svg viewBox="0 0 640 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fenêtre de l'explorateur montrant le dossier Documents\AtelierMessagerie\extension">
+        <rect x="0" y="0" width="640" height="260" fill="#fbfbfe"/>
+        <rect x="30" y="24" width="580" height="212" rx="10" fill="#ffffff" stroke="#e6e8ef"/>
+        <rect x="30" y="24" width="580" height="38" rx="10" fill="#f1f2f8"/>
+        <circle cx="50" cy="43" r="5" fill="#e4576a"/><circle cx="68" cy="43" r="5" fill="#f4bf4f"/><circle cx="86" cy="43" r="5" fill="#59c17a"/>
+        <rect x="120" y="33" width="470" height="20" rx="10" fill="#fff" stroke="#dfe1ec"/>
+        <text x="134" y="47" font-family="Consolas,monospace" font-size="13" fill="#444">Documents &#8250; AtelierMessagerie &#8250; extension</text>
+        <g font-family="system-ui,Segoe UI,Arial" font-size="14" fill="#1f2430">
+          <rect x="48" y="78" width="22" height="18" rx="3" fill="#f5c04e"/><text x="80" y="92">manifest.json</text>
+          <rect x="48" y="108" width="22" height="18" rx="3" fill="#cfd3e6"/><text x="80" y="122">background.js</text>
+          <rect x="48" y="138" width="22" height="18" rx="3" fill="#cfd3e6"/><text x="80" y="152">popup.html, popup.js, bridge.js…</text>
+          <rect x="48" y="168" width="22" height="18" rx="3" fill="#8ab4f8"/><text x="80" y="182">icons\ (dossier)</text>
+          <rect x="48" y="198" width="22" height="18" rx="3" fill="#8ab4f8"/><text x="80" y="212">maj\ (mise à jour automatique)</text>
+        </g>
+      </svg>
+    </div>
+    <p class="cap">Après extraction, le dossier <span class="path">extension</span> contient directement <code>manifest.json</code> et les autres fichiers.</p>
+  </section>
+
+  <!-- ÉTAPE 3 (CHROME) -->
+  <section class="step" id="etape3">
+    <h2><span class="num">3</span> Sur Google Chrome — ouvrir les extensions</h2>
+    <p>Dans la barre d'adresse, tapez <code>chrome://extensions</code> puis <kbd>Entrée</kbd>. En <b>haut à droite</b>, activez <b>Mode développeur</b>, puis cliquez sur <b>Charger l'extension non empaquetée</b>.</p>
+    <p class="cap">Vous utilisez Edge ? Passez directement à l'étape 3 bis ci-dessous.</p>
+    <div class="fig">
+      <svg viewBox="0 0 640 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Page des extensions avec le mode développeur activé et le bouton Charger l'extension non empaquetée">
+        <rect x="0" y="0" width="640" height="230" fill="#fbfbfe"/>
+        <rect x="20" y="18" width="600" height="28" rx="14" fill="#fff" stroke="#dfe1ec"/>
+        <text x="40" y="37" font-family="Consolas,monospace" font-size="13" fill="#444">chrome://extensions</text>
+        <text x="40" y="78" font-family="system-ui,Segoe UI,Arial" font-weight="700" font-size="18" fill="#1f2430">Extensions</text>
+        <!-- dev toggle -->
+        <text x="420" y="78" font-family="system-ui" font-size="14" fill="#444">Mode développeur</text>
+        <rect x="560" y="66" width="44" height="18" rx="9" fill="#5b45f5"/><circle cx="595" cy="75" r="7" fill="#fff"/>
+        <!-- toolbar buttons -->
+        <rect x="40" y="104" width="250" height="34" rx="8" fill="#fff" stroke="#5b45f5"/>
+        <text x="60" y="126" font-family="system-ui" font-size="14" fill="#5b45f5">Charger l'extension non empaquetée</text>
+        <rect x="302" y="104" width="110" height="34" rx="8" fill="#fff" stroke="#dfe1ec"/>
+        <text x="322" y="126" font-family="system-ui" font-size="14" fill="#8b8f9e">Empaqueter…</text>
+        <rect x="424" y="104" width="110" height="34" rx="8" fill="#fff" stroke="#dfe1ec"/>
+        <text x="444" y="126" font-family="system-ui" font-size="14" fill="#8b8f9e">Mettre à jour</text>
+        <text x="40" y="186" font-family="system-ui" font-size="13" fill="#6b7280">① Activez « Mode développeur » &#8594; ② les boutons ci-dessus apparaissent.</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ÉTAPE 3 bis (EDGE) -->
+  <section class="step" id="etape3bis">
+    <h2><span class="num" style="background:#0b7">3b</span> Sur Microsoft Edge — ouvrir les extensions</h2>
+    <p>Dans la barre d'adresse, tapez <code>edge://extensions</code> puis <kbd>Entrée</kbd>. En <b>bas à gauche</b>, activez <b>Mode développeur</b>, puis cliquez sur <b>Charger l'extension décompressée</b>.</p>
+    <p class="cap">Vous utilisez Chrome ? C'était l'étape 3 ci-dessus.</p>
+    <div class="fig">
+      <svg viewBox="0 0 640 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Page des extensions d'Edge avec le mode développeur en bas à gauche">
+        <rect x="0" y="0" width="640" height="230" fill="#fbfbfe"/>
+        <rect x="20" y="18" width="600" height="28" rx="14" fill="#fff" stroke="#dfe1ec"/>
+        <text x="40" y="37" font-family="Consolas,monospace" font-size="13" fill="#444">edge://extensions</text>
+        <text x="40" y="78" font-family="system-ui,Segoe UI,Arial" font-weight="700" font-size="18" fill="#1f2430">Extensions</text>
+        <rect x="40" y="100" width="250" height="34" rx="8" fill="#fff" stroke="#0b7"/>
+        <text x="60" y="122" font-family="system-ui" font-size="14" fill="#087">Charger l'extension décompressée</text>
+        <text x="40" y="196" font-family="system-ui" font-size="14" fill="#444">Mode développeur</text>
+        <rect x="190" y="184" width="44" height="18" rx="9" fill="#0b7"/><circle cx="225" cy="193" r="7" fill="#fff"/>
+        <text x="250" y="197" font-family="system-ui" font-size="12" fill="#6b7280">(interrupteur en bas à gauche)</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ÉTAPE 4 -->
+  <section class="step" id="etape4">
+    <h2><span class="num">4</span> Sélectionner le dossier de l'extension</h2>
+    <p>Dans la fenêtre qui s'ouvre, sélectionnez le dossier <span class="path">Documents\AtelierMessagerie\extension</span> puis validez.</p>
+    <div class="fig">
+      <svg viewBox="0 0 640 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Boîte de sélection du dossier extension">
+        <rect x="0" y="0" width="640" height="220" fill="#fbfbfe"/>
+        <rect x="120" y="22" width="400" height="176" rx="10" fill="#fff" stroke="#e6e8ef"/>
+        <rect x="120" y="22" width="400" height="34" rx="10" fill="#f1f2f8"/>
+        <text x="140" y="44" font-family="system-ui" font-weight="600" font-size="14" fill="#1f2430">Sélectionner le dossier</text>
+        <text x="140" y="84" font-family="system-ui" font-size="13" fill="#6b7280">Documents &#8250; AtelierMessagerie</text>
+        <rect x="140" y="98" width="360" height="30" rx="6" fill="#eef0ff" stroke="#c9ccf2"/>
+        <rect x="150" y="105" width="18" height="16" rx="3" fill="#8ab4f8"/>
+        <text x="178" y="118" font-family="system-ui" font-size="14" fill="#1f2430">extension</text>
+        <rect x="300" y="156" width="120" height="30" rx="7" fill="#5b45f5"/>
+        <text x="318" y="176" font-family="system-ui" font-size="13" fill="#fff">Sélectionner le dossier</text>
+        <rect x="430" y="156" width="70" height="30" rx="7" fill="#fff" stroke="#dfe1ec"/>
+        <text x="448" y="176" font-family="system-ui" font-size="13" fill="#8b8f9e">Annuler</text>
+      </svg>
+    </div>
+    <p class="cap">La carte « Atelier Messagerie impôts » apparaît alors dans la liste des extensions.</p>
+  </section>
+
+  <!-- ÉTAPE 5 -->
+  <section class="step" id="etape5">
+    <h2><span class="num">5</span> Autoriser les scripts utilisateur <span style="font-size:13px;color:#b45309">(indispensable)</span></h2>
+    <p>Sur la carte « Atelier Messagerie impôts », cliquez sur <b>Détails</b>, puis activez <b>Autoriser les scripts utilisateur</b>.</p>
+    <div class="note"><b>Sans cette étape, aucun outil ne s'exécute.</b> Si vous ne voyez pas l'option, votre navigateur est un peu ancien : il suffit que le « Mode développeur » (étape 3) reste activé.</div>
+    <div class="fig">
+      <svg viewBox="0 0 640 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Détails de l'extension avec l'option Autoriser les scripts utilisateur activée">
+        <rect x="0" y="0" width="640" height="200" fill="#fbfbfe"/>
+        <rect x="60" y="24" width="520" height="152" rx="12" fill="#fff" stroke="#e6e8ef"/>
+        <rect x="84" y="48" width="40" height="40" rx="9" fill="#5b45f5"/>
+        <text x="104" y="74" text-anchor="middle" font-family="system-ui" font-weight="800" font-size="16" fill="#fff">AMI</text>
+        <text x="140" y="60" font-family="system-ui" font-weight="700" font-size="16" fill="#1f2430">Atelier Messagerie impôts</text>
+        <text x="140" y="82" font-family="system-ui" font-size="13" fill="#6b7280">Outils pour Mon Expert en Gestion</text>
+        <line x1="84" y1="108" x2="556" y2="108" stroke="#eef0f7"/>
+        <text x="84" y="140" font-family="system-ui" font-size="15" fill="#1f2430">Autoriser les scripts utilisateur</text>
+        <rect x="500" y="128" width="48" height="20" rx="10" fill="#5b45f5"/><circle cx="538" cy="138" r="8" fill="#fff"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ÉTAPE 6 -->
+  <section class="step" id="etape6">
+    <h2><span class="num">6</span> Épingler l'extension</h2>
+    <p>Cliquez sur l'icône <b>pièce de puzzle</b> 🧩 (en haut à droite du navigateur), puis sur l'<b>épingle</b> à côté d'« Atelier Messagerie impôts » pour garder son icône visible.</p>
+    <div class="fig">
+      <svg viewBox="0 0 640 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Menu des extensions, épingler Atelier Messagerie impôts">
+        <rect x="0" y="0" width="640" height="170" fill="#fbfbfe"/>
+        <rect x="470" y="16" width="34" height="30" rx="7" fill="#fff" stroke="#dfe1ec"/>
+        <path d="M487 24 h4 v5 h5 v4 h-5 v8 h-9 v-8 h-5 v-4 h5 v-5 z" fill="#8b8f9e"/>
+        <rect x="360" y="52" width="250" height="96" rx="10" fill="#fff" stroke="#e6e8ef"/>
+        <rect x="378" y="70" width="26" height="26" rx="6" fill="#5b45f5"/>
+        <text x="391" y="88" text-anchor="middle" font-family="system-ui" font-weight="800" font-size="11" fill="#fff">AMI</text>
+        <text x="416" y="88" font-family="system-ui" font-size="14" fill="#1f2430">Atelier Messagerie impôts</text>
+        <path d="M576 74 l6 6 -4 4 2 8 -6 -5 -6 5 2 -8 -4 -4 6 -6 z" fill="#5b45f5"/>
+        <text x="378" y="128" font-family="system-ui" font-size="12" fill="#6b7280">Cliquez sur l'épingle &#8594; l'icône reste affichée.</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ÉTAPE 7 -->
+  <section class="step" id="etape7">
+    <h2><span class="num opt">7</span> Activer la mise à jour automatique <span style="font-size:13px;color:var(--o)">(recommandé, une seule fois)</span></h2>
+    <p>Pour que l'extension se mette à jour <b>toute seule</b> à l'avenir : ouvrez le dossier <span class="path">Documents\AtelierMessagerie\extension\maj</span> et double-cliquez <b>une seule fois</b> sur <b><code>activer-maj-auto.cmd</code></b>. C'est tout.</p>
+    <p class="cap">Sans cette étape, les <b>fonctionnalités</b> se mettent quand même à jour seules ; seule l'<b>extension elle-même</b> (rare) devra être réinstallée à la main — un bandeau vous préviendra alors dans MEG.</p>
+  </section>
+
+  <!-- VÉRIFICATION -->
+  <section class="step" id="verif">
+    <h2><span class="num" style="background:#10b981">✓</span> Vérifier que tout fonctionne</h2>
+    <p>Connectez-vous à votre <b>espace professionnel</b> impots.gouv.fr. Sur la page <b>Mes services</b>, le bouton bleu <b>« 📬 Messagerie du portefeuille »</b> apparaît en bas à droite. L'icône de l'extension ne porte aucune pastille.</p>
+    <table>
+      <tr><th>Pastille sur l'icône</th><th>Signification</th></tr>
+      <tr><td><i>(aucune)</i></td><td>Tout fonctionne.</td></tr>
+      <tr><td><span class="badge" style="background:#dc2626">!</span></td><td>« Autoriser les scripts utilisateur » n'est pas activé (étape&nbsp;5).</td></tr>
+      <tr><td><span class="badge" style="background:#dc2626">OFF</span></td><td>Serveur de publication injoignable (connexion / VPN) ou dépôt supprimé.</td></tr>
+      <tr><td><span class="badge" style="background:#f97316">MAJ</span> / <span class="badge" style="background:#f97316">EXT</span></td><td>Nouvelle version de l'extension disponible : retéléchargez le zip et extrayez-le par-dessus le dossier (ou laissez faire la mise à jour automatique).</td></tr>
+    </table>
+    <div class="note"><b>Première utilisation :</b> Messagerie du portefeuille → <b>Portefeuille</b> : collez vos SIREN (une colonne Excel suffit) → <b>Ajouter</b>, puis <b>Scanner le portefeuille</b>. Les noms des dossiers sont lus sur impots.gouv. Aucune conversation n'est ouverte : rien n'est marqué comme lu.</div>
+  </section>
+
+  <section class="step">
+    <h2><span class="num" style="background:#6b7280">?</span> Mises à jour et aide</h2>
+    <ul>
+      <li><b>Fonctionnalités</b> : automatiques (au démarrage du navigateur, puis régulièrement). Pour forcer : icône Atelier Messagerie impôts → <b>Vérifier les mises à jour</b> → <b>Recharger les onglets impots.gouv</b>.</li>
+      <li><b>Extension</b> : automatique si l'étape&nbsp;7 est faite ; sinon, quand impots.gouv affiche « Nouvelle version », retéléchargez le zip et extrayez-le par-dessus <span class="path">Documents\AtelierMessagerie\extension</span> (elle se recharge seule).</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>Atelier Messagerie impôts — version <b>{{RELEASE}}</b> · extension v<b>{{EXT_VERSION}}</b> · publication <code>{{BUILD}}</code></p>
+    <table>
+      <tr><th>Module</th><th>Version</th></tr>
+      {{MODULE_ROWS}}
+    </table>
+  </footer>
+
+</div>
+</body>
+</html>
