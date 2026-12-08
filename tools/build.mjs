@@ -23,6 +23,17 @@ const DIST = path.join(ROOT, 'dist');
 const RUNTIME = 'lib/atm-runtime.js';
 
 const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
+const globRe = (g) => '^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$';
+function garde(code, inclus, exclus) {
+  const re = (l) => '[' + l.map((g) => JSON.stringify(globRe(g))).join(',') + ']';
+  return (
+    `(function () {\n` +
+    `var __u = location.href, __t = function (r) { return new RegExp(r).test(__u); };\n` +
+    `if (!${re(inclus)}.some(__t) || ${re(exclus)}.some(__t)) return;\n` +
+    code +
+    `\n}).call(window);\n`
+  );
+}
 
 export function parseHeader(src, file, defaults = {}) {
   const block = src.match(/\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/);
@@ -75,8 +86,11 @@ export function build({ zip = false } = {}) {
   const required = new Set(publishCfg.required || []);
 
   for (const file of files) {
-    const src = fs.readFileSync(path.join(SRC, file), 'utf8');
-    const meta = parseHeader(src, file, { matches: publishCfg.defaultMatches });
+    const brut = fs.readFileSync(path.join(SRC, file), 'utf8');
+    const meta = parseHeader(brut, file, { matches: publishCfg.defaultMatches });
+    // La coquille injecte tous les modules dans un seul enregistrement (union des @match) :
+    // chaque module est donc enveloppé d'un garde qui ne l'exécute que sur ses propres @match / hors @exclude-match.
+    const src = garde(brut, meta.match, meta['exclude-match'] || []);
     meta.connect.forEach((h) => connect.add(h));
     fs.writeFileSync(path.join(DIST, file), src);
     scripts.push({
