@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : export PDF des conversations
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.0.0
+// @version      1.0.1
 // @description  « Mes échanges » : cases à cocher, export PDF des demandes choisies (métadonnées, messages, pièces jointes fusionnées).
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/gaia2-zu-mapi/*
@@ -9,6 +9,7 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.0.1 (2026-12-08) : ne s'affiche pas si le script Tampermonkey d'origine a déjà posé son bouton (plus de doublon).
 //   1.0.0 (2026-12-08) : repris du script Tampermonkey « Boîte à outils impots.gouv » v1.6, sans changement de comportement ; bibliothèques PDF embarquées au lieu du CDN ; actif sur la messagerie (gaia2-zu-mapi) seulement.
 
 (function () {
@@ -851,6 +852,11 @@
       /* ---------------- Init ---------------- */
 
       function init() {
+        // Le script Tampermonkey d'origine, s'il est encore actif, pose déjà ce bouton : on ne le double pas.
+        if (document.getElementById('epdf-fab')) {
+          console.info('[Atelier Messagerie] Export PDF déjà présent (script Tampermonkey ?) : module non affiché.');
+          return;
+        }
         injectStyles();
         buildUI();
         injectCheckboxColumn();

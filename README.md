@@ -10,7 +10,7 @@ Publication : https://atelier-messagerie-impots.chassard.org/ (GitHub Pages du d
 
 | Module | Rôle |
 |---|---|
-| `messagerie-scan` | **Mes services** (`/mire/accueil.do`) : bouton « 📬 Messagerie du portefeuille » → tableau de bord plein écran. Portefeuille de SIREN (collage, colonne Excel, fichier CSV/texte), **scan manuel** dossier par dossier, liste des demandes avec **message non lu** (nouvelles demandes et réponses), repère « nouveau depuis le scan précédent », bouton **Ouvrir la messagerie** du dossier, **export CSV** (non lus ou toutes les demandes). Les conversations ne sont **jamais dépliées** : rien n'est marqué comme lu. |
+| `messagerie-scan` | **Mes services** (`/mire/accueil.do`) : bouton « 📬 Messagerie du portefeuille » → tableau de bord plein écran. Portefeuille de SIREN rangés en **groupes de sociétés** (collage ou fichier « SIREN ; groupe »), **scan manuel** de tout le portefeuille ou d'un ou plusieurs groupes, liste des demandes avec **message non lu** (nouvelles demandes et réponses), filtre par groupe, bouton **Ouvrir la messagerie** du dossier, **export CSV** avec colonne Groupe. **Téléchargement des conversations** dans un dossier du poste choisi une fois (sous-dossier « Nom - SIREN ») : un PDF par conversation « AAAA-MM-JJ - n° - objet.pdf » et les pièces jointes à côté ; au scan, automatique pour les conversations **lues** nouvelles ou modifiées ; pour une conversation **non lue**, bouton « Télécharger » avec confirmation (l'ouvrir la marque comme lue sur le site). |
 | `messagerie-export-pdf` | **Mes échanges** : cases à cocher, export PDF des demandes choisies (métadonnées, messages, pièces jointes fusionnées). Repris du script Tampermonkey v1.6. |
 | `dossiers-liste` | Choix du dossier : toute la liste en tableau compact, recherche par nom ou SIREN, ouverture directe. |
 | `siren-recherche` | Espace opale_usager : champ « Rechercher une société » qui remplit le SIREN. |
@@ -38,7 +38,7 @@ Le scan change le **dossier en cours** de la session (comme un choix de dossier 
 
 ## Données
 
-Portefeuille et résultats sont stockés dans `chrome.storage.local` **de ce poste uniquement** (clés `us:ami-portefeuille`,
+Portefeuille et résultats sont stockés dans `chrome.storage.local` **de ce poste uniquement** (clés `us:ami-portefeuille`, `us:ami-options`, `us:ami-telecharges`,
 `us:ami-resultats`). Rien n'est envoyé ailleurs qu'à impots.gouv.fr ; le dépôt ne contient aucun SIREN ni donnée client.
 Aucun identifiant n'est géré : il faut être connecté à l'espace professionnel avant de scanner.
 
