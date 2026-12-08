@@ -8,12 +8,13 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "date": "2026-12-08",
     "notes": [
-      "Groupes de sociétés : chaque dossier peut être rattaché à un groupe, scan d'un ou plusieurs groupes ou de tout le portefeuille, filtre et colonne Groupe dans le tableau et le CSV.",
-      "Téléchargement des conversations en PDF (une par fichier, pièces jointes à côté) dans un dossier choisi une fois, avec un sous-dossier par société : automatique au scan pour les conversations lues nouvelles ou modifiées, sur demande pour les non lues.",
-      "Les boutons flottants ne se chevauchent plus ; si l'ancien script Tampermonkey est encore actif, son bouton « Exporter PDF » n'est plus doublé."
+      "Tableau par dossier : non lus, lus, total, date du dernier message et conversations enregistrées ; un clic sur la ligne déplie toutes ses conversations, lues comme non lues.",
+      "Bouton « Voir le PDF » et pièces jointes cliquables : les fichiers du dossier de destination sont ouverts dans un onglet Chrome (fichiers reconnus par le n° de demande).",
+      "Un seul filtre de groupes, mémorisé, pour l'affichage, les CSV et le scan ; vues Tous / Avec non lus / En erreur ; recherche sur société, SIREN, objet, n°, service.",
+      "Lecture de toutes les pages de « Mes échanges » (au-delà de 50 demandes) et CSV de synthèse par dossier."
     ]
   },
   "defaultMatches": [

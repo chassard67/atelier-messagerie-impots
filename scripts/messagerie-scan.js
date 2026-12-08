@@ -195,7 +195,7 @@
     return {
       numero: (c(0).match(/\d{5,}/) || [c(0)])[0],
       objet: nettoyerObjet(objet),
-      service: c(2),
+      service: nettoyerObjet(c(2)),
       canal: c(3),
       statut: c(4),
       dateCreation: c(5),
@@ -648,7 +648,7 @@
         for (const x of dem) {
           const f = idx[x.numero];
           const ok = (f && f.pdf) || (tel[p.siren] || {})[x.numero];
-          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, x.service, x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', lien]);
+          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', lien]);
         }
       }
     }
@@ -851,7 +851,7 @@
         : !aJour ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|0" title="Enregistre la conversation en PDF avec ses pièces jointes">⬇ ${f && f.pdf ? 'Mettre à jour' : 'Télécharger'}</button>` : '';
       return `<tr class="${x.nonLu ? 'unread' : ''}">
         <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}</td>
-        <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(x.service)}</td><td>${esc(x.statut)}</td>
+        <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(nettoyerObjet(x.service || ''))}</td><td>${esc(x.statut)}</td>
         <td>${esc(x.dateCreation)}</td><td>${esc(x.dernierMessage)}</td>
         <td class="fich">${fichiers}${dl}</td></tr>`;
     };
