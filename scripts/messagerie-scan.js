@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.3.0
+// @version      1.4.0
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,8 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.4.0 (2026-12-08) : vue « Non téléchargés » (dossiers dont des conversations ne sont pas encore enregistrées ou ont
+//                        changé depuis) et repère « N à télécharger » par dossier.
 //   1.3.0 (2026-12-08) : cases à cocher sur les dossiers et bouton « Télécharger les conversations de la sélection »
 //                        (relit les dossiers, enregistre ce qui manque ou a changé ; non lues seulement sur option,
 //                        après confirmation, car les ouvrir les marque comme lues).
@@ -789,6 +791,8 @@
       total: Math.max(d.total || 0, dem.length),
       dernier,
       enregistres: dem.filter((x) => (idx[x.numero] && idx[x.numero].pdf) || tel[x.numero]).length,
+      // pas encore enregistrées, ou modifiées depuis (même règle que le téléchargement)
+      aTelecharger: dem.filter((x) => !(tel[x.numero] === x.dernierMessage || (!tel[x.numero] && idx[x.numero] && idx[x.numero].pdf))).length,
     };
   }
 
@@ -827,7 +831,8 @@
     // Recherche plein texte : sur le dossier (nom, SIREN) ou sur ses demandes (objet, n°, service, statut, canal)
     const q = UI.q.trim().toLowerCase();
     const demCorrespond = (x) => [x.numero, x.objet, x.service, x.statut, x.canal].some((v) => String(v || '').toLowerCase().includes(q));
-    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : true));
+    const nbNonTel = lignes.filter((d) => d.c.aTelecharger > 0).length;
+    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : UI.vue === 'nontel' ? d.c.aTelecharger > 0 : true));
     vis = vis.map((d) => {
       if (!q) return { ...d, demVis: d.demandes || [] };
       if ((d.nom || '').toLowerCase().includes(q) || d.siren.includes(q) || (d.groupe || '').toLowerCase().includes(q)) return { ...d, demVis: d.demandes || [] };
@@ -878,7 +883,7 @@
         <td class="num">${d.c.nonLus ? `<span class="pill red">${d.c.nonLus}</span>` : '<span class="pill">0</span>'}</td>
         <td class="num">${d.c.lus}</td><td class="num">${d.c.total}</td>
         <td>${esc(d.c.dernier)}</td>
-        <td class="num">${d.c.enregistres}${d.c.total ? `<span class="muted"> / ${d.c.total}</span>` : ''}</td>
+        <td class="num">${d.c.enregistres}${d.c.total ? `<span class="muted"> / ${d.c.total}</span>` : ''}${d.c.aTelecharger ? `<div><span class="pill warn" title="Conversations pas encore enregistrées ou modifiées depuis">${d.c.aTelecharger} à télécharger</span></div>` : ''}</td>
         <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
         <td style="white-space:nowrap">${token ? `<button class="sm" data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Messagerie ↗</button>` : ''}</td>
       </tr>${ouvert && d.demVis.length ? `<tr class="sub"><td></td><td></td><td colspan="9">
@@ -923,7 +928,7 @@
         <div class="ami-card">
           <div class="row chips" style="margin-bottom:10px">
             <input type="search" id="ami-q" placeholder="Rechercher : société, SIREN, objet, n° de demande, service…" value="${esc(UI.q)}">
-            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
+            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['nontel', `Non téléchargés (${nbNonTel})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
             <span class="muted">${vis.length} dossier(s) affiché(s) · cliquer sur une ligne pour voir ses conversations</span>
             <button class="sm" id="ami-tout-ouvrir">Tout déplier</button><button class="sm" id="ami-tout-fermer">Tout replier</button>
           </div>

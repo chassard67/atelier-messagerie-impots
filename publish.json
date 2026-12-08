@@ -8,11 +8,10 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.3.0",
+    "version": "1.4.0",
     "date": "2026-12-08",
     "notes": [
-      "Cases à cocher sur les dossiers (une case en tête pour tous les dossiers affichés) et bouton « Télécharger les conversations de la sélection » : relit ces dossiers et enregistre les conversations pas encore enregistrées ou modifiées, avec leurs pièces jointes.",
-      "Les conversations non lues ne sont incluses que si l'option est cochée, après confirmation (les ouvrir les marque comme lues)."
+      "Vue « Non téléchargés » : n'affiche que les dossiers dont des conversations ne sont pas encore enregistrées (ou ont changé depuis), avec un repère « N à télécharger ». La case en tête du tableau les sélectionne tous, puis « Télécharger les conversations de la sélection »."
     ]
   },
   "defaultMatches": [
