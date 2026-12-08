@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.2.0
+// @version      1.3.0
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,9 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.3.0 (2026-12-08) : cases à cocher sur les dossiers et bouton « Télécharger les conversations de la sélection »
+//                        (relit les dossiers, enregistre ce qui manque ou a changé ; non lues seulement sur option,
+//                        après confirmation, car les ouvrir les marque comme lues).
 //   1.2.0 (2026-12-08) : tableau par dossier (non lus, lus, total, dernier message, conversations enregistrées), ligne
 //                        dépliable avec toutes les conversations ; « Voir le PDF » et pièces jointes ouverts depuis le
 //                        dossier de destination (fichiers reconnus par le n° de demande) ; un seul filtre de groupes
@@ -473,17 +476,21 @@
   // ---------------------------------------------------------------------------
   const SCAN = { running: false, stop: false, fait: 0, total: 0, courant: '', telecharges: 0, erreursTel: 0 };
 
-  async function lancerScan(onProgress) {
+  // selection : { sirens: [...], inclureNonLus } → relit ces dossiers et enregistre leurs conversations (bouton
+  // « Télécharger la sélection ») ; sans selection : scan des groupes cochés.
+  async function lancerScan(onProgress, selection = null) {
     if (SCAN.running) return;
     const portefeuille = await lirePortefeuille();
     if (!portefeuille.length) throw new Error('Portefeuille vide : ajoutez des SIREN.');
     const opts = await lireOptions();
-    const groupes = new Set(opts.groupesScan || []);
-    const cibles = groupes.size ? portefeuille.filter((p) => groupes.has(groupeDe(p))) : portefeuille;
-    if (!cibles.length) throw new Error('Aucune société dans les groupes cochés.');
+    const groupes = new Set(selection ? [] : opts.groupesScan || []);
+    const cibles = selection ? portefeuille.filter((p) => selection.sirens.includes(p.siren)) : groupes.size ? portefeuille.filter((p) => groupes.has(groupeDe(p))) : portefeuille;
+    if (!cibles.length) throw new Error(selection ? 'Aucun dossier sélectionné.' : 'Aucune société dans les groupes cochés.');
+    const inclureNonLus = !!(selection && selection.inclureNonLus);
     // Dossier de destination : obtenu ici, pendant le clic (Chrome peut redemander l'autorisation)
     let dest = null;
-    if (opts.telechargerLus) dest = await dossierDest(true);
+    if (opts.telechargerLus || selection) dest = await dossierDest(true);
+    if (selection && !dest) throw new Error('Choisissez d’abord le dossier de destination (section « Téléchargement des conversations »).');
     Object.assign(SCAN, { running: true, stop: false, fait: 0, total: cibles.length, courant: '', telecharges: 0, erreursTel: 0 });
     const debut = Date.now();
     const precedent = await lireResultats();
@@ -522,7 +529,8 @@
         // Conversations lues nouvelles ou modifiées depuis le dernier téléchargement
         if (dest && !r.erreur) {
           const tel = (dejaTel[d.siren] = dejaTel[d.siren] || {});
-          const aTel = demandes.filter((x) => !x.nonLu && tel[x.numero] !== x.dernierMessage);
+          const dejaLa = (x) => tel[x.numero] === x.dernierMessage || (!tel[x.numero] && !!(((UI.index[d.siren] || {})[x.numero] || {}).pdf));
+          const aTel = demandes.filter((x) => (!x.nonLu || inclureNonLus) && !dejaLa(x));
           if (aTel.length) {
             let cadre = null;
             try {
@@ -532,8 +540,9 @@
                 SCAN.courant = `${fiche.nom} · conversation ${x.numero}`;
                 onProgress();
                 try {
-                  await telechargerConversation(cadre, dest, fiche, x, false, (e) => { SCAN.courant = `${fiche.nom} · ${e}`; onProgress(); });
+                  await telechargerConversation(cadre, dest, fiche, x, inclureNonLus, (e) => { SCAN.courant = `${fiche.nom} · ${e}`; onProgress(); });
                   tel[x.numero] = x.dernierMessage;
+                  if (x.nonLu) { x.nonLu = false; x.nouveau = false; fiche.nonLus = demandes.filter((y) => y.nonLu).length; }
                   SCAN.telecharges++;
                   await ATM.setValue(K_TELECHARGES, dejaTel);
                 } catch (e) {
@@ -560,7 +569,7 @@
       fatal = e;
     } finally {
       // Sociétés non scannées cette fois (autres groupes, arrêt, session expirée) : on garde leur dernier résultat
-      for (const d of portefeuille) if (!res.dossiers[d.siren] && precedent.dossiers[d.siren]) res.dossiers[d.siren] = { ...precedent.dossiers[d.siren], groupe: d.groupe || '', ancien: true };
+      for (const d of portefeuille) if (!res.dossiers[d.siren] && precedent.dossiers[d.siren]) res.dossiers[d.siren] = { ...precedent.dossiers[d.siren], groupe: d.groupe || '', ancien: selection ? !!precedent.dossiers[d.siren].ancien : true };
       res.enCours = false;
       res.duree = Date.now() - debut;
       res.scannes = SCAN.fait;
@@ -715,6 +724,9 @@
   #ami-root table.main>tbody>tr.dos{cursor:pointer}
   #ami-root table.main>tbody>tr.dos:hover>td{background:#f5f5fe}
   #ami-root table.main>tbody>tr.dos.open>td{background:#eef0ff;border-bottom-color:#eef0ff}
+  #ami-root th.ck,#ami-root td.ck{width:26px}
+  #ami-root tr.dos.selr>td{background:#e8f4ec}
+  #ami-root .selbar{background:#f6f6fb;border:1px solid #e3e3fd;border-radius:6px;padding:6px 10px;margin-bottom:10px}
   #ami-root td.car{width:18px;color:#000091;font-weight:700}
   #ami-root th.num,#ami-root td.num{text-align:right}
   #ami-root th.tri{color:#000091}
@@ -739,7 +751,7 @@
     document.head.appendChild(st);
   }
 
-  const UI = { q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
+  const UI = { sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
 
   // Fichiers déjà enregistrés dans le dossier de destination (relu à l'ouverture, après un scan ou un téléchargement)
   async function rafraichirIndex() {
@@ -857,7 +869,8 @@
     };
     const ligneDossier = (d) => {
       const ouvert = UI.ouverts.has(d.siren) || (q && d.parRecherche);
-      return `<tr class="dos ${d.c.nonLus ? 'unread' : ''} ${ouvert ? 'open' : ''}" data-tog="${esc(d.siren)}">
+      return `<tr class="dos ${d.c.nonLus ? 'unread' : ''} ${ouvert ? 'open' : ''} ${UI.sel.has(d.siren) ? 'selr' : ''}" data-tog="${esc(d.siren)}">
+        <td class="ck"><input type="checkbox" data-sel="${esc(d.siren)}" ${UI.sel.has(d.siren) ? 'checked' : ''} title="Sélectionner ce dossier"></td>
         <td class="car">${(d.demandes || []).length ? (ouvert ? '▾' : '▸') : ''}</td>
         <td>${d.groupe ? `<span class="pill grp">${esc(d.groupe)}</span>` : ''}</td>
         <td>${esc(d.nom || '(nom lu au prochain scan)')}<div class="muted" style="font-weight:400">${esc(d.siren)}</div>
@@ -868,12 +881,16 @@
         <td class="num">${d.c.enregistres}${d.c.total ? `<span class="muted"> / ${d.c.total}</span>` : ''}</td>
         <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
         <td style="white-space:nowrap">${token ? `<button class="sm" data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Messagerie ↗</button>` : ''}</td>
-      </tr>${ouvert && d.demVis.length ? `<tr class="sub"><td></td><td colspan="9">
+      </tr>${ouvert && d.demVis.length ? `<tr class="sub"><td></td><td></td><td colspan="9">
         <table class="dems"><thead><tr><th>État</th><th>N°</th><th>Objet</th><th>Service</th><th>Statut</th><th>Créée le</th><th>Dernier message</th><th>Fichiers</th></tr></thead>
         <tbody>${d.demVis.map((x) => ligneDemande(d, x)).join('')}</tbody></table>
         ${q && d.parRecherche && d.demVis.length < (d.demandes || []).length ? `<div class="muted">${d.demVis.length} demande(s) sur ${(d.demandes || []).length} correspondent à la recherche.</div>` : ''}
       </td></tr>` : ''}`;
     };
+    UI.sel = new Set([...UI.sel].filter((x) => portefeuille.some((p) => p.siren === x)));
+    const selFiches = [...UI.sel].map((x) => lignes.find((d) => d.siren === x) || { siren: x, demandes: [], c: { nonLus: 0, lus: 0 } });
+    const selNonLus = selFiches.reduce((n, d) => n + d.c.nonLus, 0);
+    const toutesVisSel = vis.length > 0 && vis.every((d) => UI.sel.has(d.siren));
 
     root.innerHTML = `
       <div class="ami-top"><h1>📬 Messagerie du portefeuille</h1>
@@ -910,8 +927,14 @@
             <span class="muted">${vis.length} dossier(s) affiché(s) · cliquer sur une ligne pour voir ses conversations</span>
             <button class="sm" id="ami-tout-ouvrir">Tout déplier</button><button class="sm" id="ami-tout-fermer">Tout replier</button>
           </div>
-          <table class="main"><thead><tr><th></th>${th('groupe', 'Groupe')}${th('nom', 'Dossier')}${th('nonLus', 'Non lus', 'num')}${th('lus', 'Lus', 'num')}${th('total', 'Total', 'num')}${th('dernier', 'Dernier message')}${th('enr', 'Enregistrées', 'num')}<th>Scanné le</th><th></th></tr></thead><tbody>
-          ${vis.map(ligneDossier).join('') || `<tr><td colspan="10" class="muted">${portefeuille.length ? 'Aucun dossier ne correspond.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
+          <div class="row selbar">
+            <b>${UI.sel.size} dossier(s) sélectionné(s)</b>
+            <button class="pri" id="ami-dl-sel" ${UI.sel.size && !SCAN.running ? '' : 'disabled'} title="Relit ces dossiers et enregistre leurs conversations pas encore enregistrées ou modifiées (PDF + pièces jointes) dans le dossier de destination">⬇ Télécharger les conversations de la sélection</button>
+            <label title="Ouvrir une conversation non lue la marque comme lue sur impots.gouv.fr"><input type="checkbox" id="ami-sel-nl" ${UI.inclureNonLus ? 'checked' : ''}> inclure les non lues${selNonLus ? ` (${selNonLus})` : ''} : elles seront marquées comme lues</label>
+            ${UI.sel.size ? '<button class="sm" id="ami-sel-vider">Vider la sélection</button>' : ''}
+          </div>
+          <table class="main"><thead><tr><th class="ck"><input type="checkbox" id="ami-sel-tout" ${toutesVisSel ? 'checked' : ''} title="Sélectionner les dossiers affichés"></th><th></th>${th('groupe', 'Groupe')}${th('nom', 'Dossier')}${th('nonLus', 'Non lus', 'num')}${th('lus', 'Lus', 'num')}${th('total', 'Total', 'num')}${th('dernier', 'Dernier message')}${th('enr', 'Enregistrées', 'num')}<th>Scanné le</th><th></th></tr></thead><tbody>
+          ${vis.map(ligneDossier).join('') || `<tr><td colspan="11" class="muted">${portefeuille.length ? 'Aucun dossier ne correspond.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
           </tbody></table>
           ${destH && !destOk ? '<p class="err">Les fichiers déjà enregistrés ne sont pas affichés : l\'accès au dossier de destination est à réautoriser (carte ci-dessous).</p>' : ''}
         </div>
@@ -959,6 +982,24 @@
     root.querySelectorAll('th[data-tri]').forEach((h) => (h.onclick = () => { UI.tri = h.dataset.tri; afficherTableau(); }));
     $('#ami-tout-ouvrir').onclick = () => { vis.forEach((d) => (d.demandes || []).length && UI.ouverts.add(d.siren)); afficherTableau(); };
     $('#ami-tout-fermer').onclick = () => { UI.ouverts.clear(); afficherTableau(); };
+    root.querySelectorAll('[data-sel]').forEach((cb) => (cb.onchange = () => { if (cb.checked) UI.sel.add(cb.dataset.sel); else UI.sel.delete(cb.dataset.sel); afficherTableau(); }));
+    $('#ami-sel-tout').onchange = (e) => { vis.forEach((d) => (e.target.checked ? UI.sel.add(d.siren) : UI.sel.delete(d.siren))); afficherTableau(); };
+    if ($('#ami-sel-vider')) $('#ami-sel-vider').onclick = () => { UI.sel.clear(); afficherTableau(); };
+    $('#ami-sel-nl').onchange = (e) => { UI.inclureNonLus = e.target.checked; afficherTableau(); };
+    $('#ami-dl-sel').onclick = async () => {
+      if (SCAN.running || !UI.sel.size) return;
+      const inclure = UI.inclureNonLus;
+      if (inclure && selNonLus && !confirm(`Télécharger aussi les ${selNonLus} conversation(s) NON lue(s) des ${UI.sel.size} dossier(s) sélectionné(s) ?\n\nPour lire leur contenu, elles vont être ouvertes : elles seront marquées comme LUES sur impots.gouv.fr.\n(D'autres non lues apparues depuis le dernier scan seront traitées de la même façon.)`)) return;
+      UI.message = '';
+      let erreur = null;
+      try {
+        const r = await lancerScan(rafraichirBientot, { sirens: [...UI.sel], inclureNonLus: inclure });
+        if (r && !r.interrompu) UI.message = `<span class="ok">Sélection : ${r.telecharges || 0} conversation(s) enregistrée(s)${r.erreursTel ? `, <span class="err">${r.erreursTel} en erreur</span>` : ''}.</span>`;
+      } catch (e) { erreur = e.message; }
+      if (erreur) UI.message = `<span class="err">${esc(erreur)}</span>`;
+      await rafraichirIndex().catch(() => {});
+      afficherTableau();
+    };
     root.querySelectorAll('tr[data-tog]').forEach((tr) => (tr.onclick = (e) => {
       if (e.target.closest('button,a,input')) return;
       const s = tr.dataset.tog;
