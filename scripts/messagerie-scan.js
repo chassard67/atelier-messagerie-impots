@@ -96,6 +96,9 @@
         const tip = doc.getElementById(span.getAttribute('aria-describedby'));
         if (tip && txt(tip)) objet = txt(tip);
       }
+      // L'infobulle reprend parfois le début tronqué (« … Professionne... ») avant le texte complet : on garde le complet
+      const parts = objet.split(/\.\.\.\s+/);
+      if (parts.length === 2 && parts[1].startsWith(parts[0].slice(0, 12))) objet = parts[1];
       return {
         numero: (c(0).match(/\d{5,}/) || [c(0)])[0],
         objet,
@@ -422,12 +425,17 @@
     rendu = setTimeout(() => { if (document.getElementById('ami-root')) afficherTableau(); }, 150);
   }
   async function demarrer() {
+    let erreur = null;
     try {
       await lancerScan(rafraichirBientot);
     } catch (e) {
-      alert(e.message);
+      erreur = e.message;
     }
-    afficherTableau();
+    await afficherTableau();
+    if (erreur) {
+      const st = document.querySelector('#ami-root #ami-status');
+      if (st) st.innerHTML = `<span class="err">${esc(erreur)}</span>`;
+    }
   }
   function fermer() {
     if (SCAN.running && !confirm('Un scan est en cours. Le fermer l’arrête. Continuer ?')) return;
