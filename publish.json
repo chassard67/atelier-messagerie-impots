@@ -8,13 +8,11 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.2.0",
+    "version": "1.3.0",
     "date": "2026-12-08",
     "notes": [
-      "Tableau par dossier : non lus, lus, total, date du dernier message et conversations enregistrées ; un clic sur la ligne déplie toutes ses conversations, lues comme non lues.",
-      "Bouton « Voir le PDF » et pièces jointes cliquables : les fichiers du dossier de destination sont ouverts dans un onglet Chrome (fichiers reconnus par le n° de demande).",
-      "Un seul filtre de groupes, mémorisé, pour l'affichage, les CSV et le scan ; vues Tous / Avec non lus / En erreur ; recherche sur société, SIREN, objet, n°, service.",
-      "Lecture de toutes les pages de « Mes échanges » (au-delà de 50 demandes) et CSV de synthèse par dossier."
+      "Cases à cocher sur les dossiers (une case en tête pour tous les dossiers affichés) et bouton « Télécharger les conversations de la sélection » : relit ces dossiers et enregistre les conversations pas encore enregistrées ou modifiées, avec leurs pièces jointes.",
+      "Les conversations non lues ne sont incluses que si l'option est cochée, après confirmation (les ouvrir les marque comme lues)."
     ]
   },
   "defaultMatches": [
