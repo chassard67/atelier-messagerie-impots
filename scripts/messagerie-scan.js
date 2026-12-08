@@ -97,8 +97,10 @@
         if (tip && txt(tip)) objet = txt(tip);
       }
       // L'infobulle reprend parfois le début tronqué (« … Professionne... ») avant le texte complet : on garde le complet
-      const parts = objet.split(/\.\.\.\s+/);
-      if (parts.length === 2 && parts[1].startsWith(parts[0].slice(0, 12))) objet = parts[1];
+      // et se termine par le badge « nouveau » du site (repris à part dans nonLu)
+      objet = objet.replace(/\s+nouveau$/i, '');
+      const m = objet.match(/^(.{8,}?)(?:\.\.\.|…)\s+(.+)$/);
+      if (m && m[2].startsWith(m[1])) objet = m[2];
       return {
         numero: (c(0).match(/\d{5,}/) || [c(0)])[0],
         objet,
@@ -353,7 +355,7 @@
               ${(d.demandes || []).filter((x) => x.nonLu).map((x) => `<div class="dem">${x.nouveau ? '<span class="pill new">nouveau</span> ' : ''}${esc(x.objet)} <span class="muted">· ${esc(x.service)} · n° ${esc(x.numero)} · dernier message le ${esc(x.dernierMessage)} · ${esc(x.statut)}</span></div>`).join('')}
               ${d.ancien ? '<div class="muted">Non relu lors du dernier scan (résultat précédent)</div>' : ''}</td>
             <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
-            <td>${token ? `<a href="${esc(lienDossier(d, token))}" target="_blank" rel="noopener"><button tabindex="-1">Ouvrir la messagerie ↗</button></a>` : ''}</td>
+            <td style="white-space:nowrap">${token ? `<button data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Ouvrir la messagerie ↗</button>` : ''}</td>
           </tr>`).join('') || `<tr><td colspan="5" class="muted">${portefeuille.length ? 'Aucun dossier avec message non lu.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
           </tbody></table>
         </div>
@@ -384,6 +386,8 @@
     let t;
     $('#ami-q').oninput = (e) => { clearTimeout(t); UI.filtre = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
     $('#ami-only').onchange = (e) => { UI.seulementNonLus = e.target.checked; afficherTableau(); };
+    // Ouverture synchrone au clic (pas de blocage de fenêtre surgissante) ; le dossier devient le dossier en cours de la session.
+    root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => window.open(b.dataset.open, '_blank', 'noopener')));
     root.querySelectorAll('th[data-tri]').forEach((th) => (th.onclick = () => { UI.tri = th.dataset.tri; afficherTableau(); }));
     const enregistrer = async (sirens, remplacer) => {
       const actuel = remplacer ? [] : await lirePortefeuille();
