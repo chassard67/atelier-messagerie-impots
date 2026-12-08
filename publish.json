@@ -8,10 +8,12 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "date": "2026-12-08",
     "notes": [
-      "Première version : tableau de bord des messages non lus du portefeuille (Mes services → bouton « Messagerie du portefeuille »), export CSV, et reprise des outils du script Tampermonkey (export PDF, liste des dossiers, recherche SIREN, PDF TVA, déclaration par un tiers)."
+      "Groupes de sociétés : chaque dossier peut être rattaché à un groupe, scan d'un ou plusieurs groupes ou de tout le portefeuille, filtre et colonne Groupe dans le tableau et le CSV.",
+      "Téléchargement des conversations en PDF (une par fichier, pièces jointes à côté) dans un dossier choisi une fois, avec un sous-dossier par société : automatique au scan pour les conversations lues nouvelles ou modifiées, sur demande pour les non lues.",
+      "Les boutons flottants ne se chevauchent plus."
     ]
   },
   "defaultMatches": [
@@ -35,28 +37,61 @@
     "messagerie-export-pdf": [
       "jspdf",
       "pdf-lib"
+    ],
+    "messagerie-scan": [
+      "jspdf"
     ]
   },
   "catalog": [
     {
       "group": "Messagerie",
       "items": [
-        { "type": "module", "id": "messagerie-scan", "label": "Messages non lus du portefeuille (tableau de bord, CSV)", "default": true },
-        { "type": "module", "id": "messagerie-export-pdf", "label": "Export PDF des conversations (Mes échanges)", "default": true }
+        {
+          "type": "module",
+          "id": "messagerie-scan",
+          "label": "Messages non lus du portefeuille (tableau de bord, CSV)",
+          "default": true
+        },
+        {
+          "type": "module",
+          "id": "messagerie-export-pdf",
+          "label": "Export PDF des conversations (Mes échanges)",
+          "default": true
+        }
       ]
     },
     {
       "group": "Dossiers",
       "items": [
-        { "type": "module", "id": "dossiers-liste", "label": "Choix du dossier : liste compacte avec recherche", "default": true },
-        { "type": "module", "id": "siren-recherche", "label": "Recherche de société dans les champs SIREN", "default": true }
+        {
+          "type": "module",
+          "id": "dossiers-liste",
+          "label": "Choix du dossier : liste compacte avec recherche",
+          "default": true
+        },
+        {
+          "type": "module",
+          "id": "siren-recherche",
+          "label": "Recherche de société dans les champs SIREN",
+          "default": true
+        }
       ]
     },
     {
       "group": "Téléchargements",
       "items": [
-        { "type": "module", "id": "tva-pdf", "label": "PDF des déclarations de TVA (« Tout télécharger »)", "default": true },
-        { "type": "module", "id": "declaration-tiers", "label": "Déclaration par un tiers (JSON, cfspart)", "default": true }
+        {
+          "type": "module",
+          "id": "tva-pdf",
+          "label": "PDF des déclarations de TVA (« Tout télécharger »)",
+          "default": true
+        },
+        {
+          "type": "module",
+          "id": "declaration-tiers",
+          "label": "Déclaration par un tiers (JSON, cfspart)",
+          "default": true
+        }
       ]
     }
   ],

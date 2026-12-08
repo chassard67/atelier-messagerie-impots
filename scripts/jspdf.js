@@ -5,6 +5,7 @@
 // @description  jsPDF 2.5.1 (MIT, https://github.com/parallax/jsPDF) : expose window.jspdf pour générer les PDF de la messagerie.
 // @author       James Hall, yWorks GmbH (jsPDF) — empaquetage Atelier Messagerie impôts
 // @match        https://cfspro.impots.gouv.fr/gaia2-zu-mapi/*
+// @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
 // @run-at       document-start
 // @noframes
 // ==/UserScript==
