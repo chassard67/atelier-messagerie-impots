@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.1.0
+// @version      1.2.0
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,11 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.2.0 (2026-12-08) : tableau par dossier (non lus, lus, total, dernier message, conversations enregistrées), ligne
+//                        dépliable avec toutes les conversations ; « Voir le PDF » et pièces jointes ouverts depuis le
+//                        dossier de destination (fichiers reconnus par le n° de demande) ; un seul filtre de groupes
+//                        (affichage, CSV et scan, mémorisé) ; vues Tous / Avec non lus / En erreur ; recherche plein texte ;
+//                        lecture de toutes les pages de « Mes échanges » (au-delà de 50 demandes) ; CSV par dossier.
 //   1.1.0 (2026-12-08) : groupes de sociétés (import SIREN + groupe, scan d'un ou plusieurs groupes, filtre, colonne CSV) ;
 //                        dossier de destination choisi une fois (un sous-dossier « Nom - SIREN » par société) ;
 //                        au scan, téléchargement des conversations LUES nouvelles ou modifiées (PDF + pièces jointes +
@@ -40,6 +45,7 @@
   const K_OPTIONS = 'ami-options';
   const K_TELECHARGES = 'ami-telecharges'; // { siren: { numero: dernierMessage } }
   const PAUSE_MS = 800;
+  const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
   const HASH = '#atelier-messagerie';
   const HASH_SCAN = '#atelier-messagerie-scan';
@@ -113,8 +119,26 @@
   }
   const nomFichier = (s, max = 120) => String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, max) || 'sans nom';
   const dateIso = (fr) => { const m = String(fr || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : 'date-inconnue'; };
-  async function sousDossier(dest, d) {
-    return dest.getDirectoryHandle(nomFichier(`${d.nom || 'Dossier'} - ${d.siren}`), { create: true });
+  // Sous-dossier de la société : un dossier existant dont le nom contient le SIREN, sinon « Nom - SIREN » (créé si creer)
+  async function sousDossier(dest, d, creer = true) {
+    for await (const [nom, h] of dest.entries()) if (h.kind === 'directory' && nom.includes(d.siren)) return h;
+    return creer ? dest.getDirectoryHandle(nomFichier(`${d.nom || 'Dossier'} - ${d.siren}`), { create: true }) : null;
+  }
+  // Fichiers déjà présents, rattachés à une demande par son n° dans le nom du fichier
+  // → { numero: { pdf: nom du PDF de la conversation, pj: [noms des pièces jointes et accusés] } }
+  async function indexerSousDossier(dir, numeros) {
+    const idx = {};
+    for await (const [nom, h] of dir.entries()) {
+      if (h.kind !== 'file') continue;
+      const num = (nom.match(/\d{6,12}/g) || []).find((n) => numeros.has(n));
+      if (!num) continue;
+      const e = (idx[num] = idx[num] || { pdf: null, pj: [] });
+      const piece = / - PJ - /.test(nom) || /accus[ée] de r[ée]ception/i.test(nom);
+      if (!piece && /\.pdf$/i.test(nom) && (!e.pdf || /^\d{4}-\d{2}-\d{2} - /.test(nom))) { if (e.pdf) e.pj.push(e.pdf); e.pdf = nom; }
+      else e.pj.push(nom);
+    }
+    for (const e of Object.values(idx)) e.pj.sort((a, b) => a.localeCompare(b, 'fr'));
+    return idx;
   }
   async function existe(dir, nom) {
     try { await dir.getFileHandle(nom); return true; } catch { return false; }
@@ -212,8 +236,50 @@
     if (s.erreur) return s;
     const demandes = lireDemandes(s.doc);
     if (!demandes) return { nom: s.nom, idDossier: s.idDossier, erreur: 'Tableau « Mes échanges » introuvable' };
-    const rowCount = parseInt((s.page.h.match(/id:"listeDemandesForm:listeDemandes"[^]*?rowCount:(\d+)/) || [])[1] || '0', 10);
-    return { nom: s.nom, idDossier: s.idDossier, demandes, total: rowCount || demandes.length, partiel: rowCount > demandes.length };
+    const cw = (s.page.h.match(/id:"listeDemandesForm:listeDemandes"[^]*?rowCount:\d+/) || [''])[0];
+    const rowCount = parseInt((cw.match(/rowCount:(\d+)/) || [])[1] || '0', 10);
+    const rows = parseInt((cw.match(/rows:(\d+)/) || [])[1] || '50', 10);
+    let partiel = rowCount > demandes.length;
+    if (partiel) {
+      try { await pagesSuivantes(s.page, s.doc, rowCount, rows, demandes); } catch (e) { if (e.fatal) throw e; console.warn('[Atelier] pages suivantes', e); }
+      partiel = rowCount > demandes.length;
+    }
+    return { nom: s.nom, idDossier: s.idDossier, demandes, total: rowCount || demandes.length, partiel };
+  }
+
+  // Pages suivantes du tableau « Mes échanges » : requête de pagination PrimeFaces rejouée (comme un clic sur « page suivante »)
+  async function pagesSuivantes(page, doc, rowCount, rows, demandes) {
+    const form = doc.getElementById('listeDemandesForm');
+    if (!form) return;
+    const T = 'listeDemandesForm:listeDemandes';
+    const action = new URL(form.getAttribute('action'), page.url).href;
+    const vu = new Set(demandes.map((x) => x.numero));
+    let vs = null;
+    for (let first = demandes.length; first < rowCount && first < MAX_DEMANDES; first += rows) {
+      const fd = new URLSearchParams(new FormData(form));
+      const p = { 'javax.faces.partial.ajax': 'true', 'javax.faces.source': T, 'javax.faces.partial.execute': T, 'javax.faces.partial.render': T,
+        'javax.faces.behavior.event': 'page', 'javax.faces.partial.event': 'page', [T + '_pagination']: 'true', [T + '_first']: String(first),
+        [T + '_rows']: String(rows), [T + '_skipChildren']: 'true', [T + '_encodeFeature']: 'true' };
+      for (const k in p) fd.set(k, p[k]);
+      if (vs) fd.set('javax.faces.ViewState', vs);
+      const r = await fetch(action, { method: 'POST', credentials: 'include', body: fd.toString(),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Faces-Request': 'partial/ajax', 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!r.ok) throw new Error('pagination HTTP ' + r.status);
+      const x = await r.text();
+      if (estConnexion(x)) throw Object.assign(new Error('Session expirée : reconnectez-vous à l’espace professionnel'), { fatal: true });
+      const xml = new DOMParser().parseFromString(x, 'text/xml');
+      const maj = [...xml.querySelectorAll('update')];
+      const nv = maj.find((u) => /javax\.faces\.ViewState/.test(u.getAttribute('id') || ''));
+      if (nv) vs = nv.textContent;
+      const u = maj.find((e) => e.getAttribute('id') === T);
+      if (!u) return;
+      const frag = parse('<table><tbody>' + u.textContent + '</tbody></table>');
+      const lignes = [...frag.querySelectorAll('tr[data-rk]')].map((tr) => lireLigne(tr, frag)).filter((l) => !vu.has(l.numero));
+      if (!lignes.length) return;
+      lignes.forEach((l) => vu.add(l.numero));
+      demandes.push(...lignes);
+      await sleep(300);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -333,9 +399,33 @@
     return { donnees: await r.arrayBuffer(), nom };
   }
   // Déplie la ligne de la demande dans le cadre et enregistre PDF + pièces jointes. autoriserNonLu : seulement sur demande explicite.
+  async function trouverLigne(cadre, numero) {
+    const cherche = () => [...cadre.contentDocument.querySelectorAll('tr[data-rk]')].find((tr) => (txt(tr.querySelector('td')) || '').includes(numero));
+    let ligne = cherche();
+    if (ligne) return ligne;
+    const w = cadre.contentWindow;
+    let wid = null;
+    try { wid = w.PF && w.PF('listeDemandesUsager'); } catch { wid = null; }
+    const pag = wid && (wid.getPaginator ? wid.getPaginator() : wid.paginator);
+    if (!pag) return null;
+    const nbPages = pag.cfg && pag.cfg.pageCount ? pag.cfg.pageCount : Math.ceil((pag.cfg.rowCount || 0) / (pag.cfg.rows || 50));
+    for (let p = 1; p < nbPages; p++) {
+      const premier = cadre.contentDocument.querySelector('tr[data-rk]');
+      pag.setPage(p);
+      const t0 = Date.now();
+      while (cadre.contentDocument.querySelector('tr[data-rk]') === premier) {
+        if (Date.now() - t0 > 15000) return null;
+        await sleep(200);
+      }
+      await sleep(300);
+      ligne = cherche();
+      if (ligne) return ligne;
+    }
+    return null;
+  }
+
   async function telechargerConversation(cadre, dest, d, dem, autoriserNonLu, onEtape) {
-    const fdoc = cadre.contentDocument;
-    const ligne = [...fdoc.querySelectorAll('tr[data-rk]')].find((tr) => (txt(tr.querySelector('td')) || '').includes(dem.numero));
+    const ligne = await trouverLigne(cadre, dem.numero);
     if (!ligne) throw new Error('demande ' + dem.numero + ' introuvable dans « Mes échanges »');
     if (ligne.classList.contains('listeDemandeHeaderDmdWithUnreadMsg') && !autoriserNonLu) throw new Error('demande ' + dem.numero + ' non lue : non ouverte');
     const suivante = () => ligne.nextElementSibling && ligne.nextElementSibling.classList.contains('ui-expanded-row-content') ? ligne.nextElementSibling : null;
@@ -496,8 +586,8 @@
     return res;
   }
 
-  // Téléchargement d'une conversation NON lue, sur demande (elle sera marquée comme lue par le site)
-  async function telechargerNonLu(siren, numero) {
+  // Téléchargement d'une conversation sur demande (une conversation non lue sera marquée comme lue par le site)
+  async function telechargerDemande(siren, numero) {
     const dest = await dossierDest(true);
     if (!dest) throw new Error('Choisissez d’abord le dossier de destination (section « Téléchargement »).');
     const token = await lireToken();
@@ -506,7 +596,7 @@
     const res = await lireResultats();
     const fiche = res.dossiers[siren] || { siren, nom: s.nom };
     fiche.nom = fiche.nom || s.nom;
-    const dem = (lireDemandes(s.doc) || []).find((x) => x.numero === numero);
+    const dem = (lireDemandes(s.doc) || []).find((x) => x.numero === numero) || (fiche.demandes || []).find((x) => x.numero === numero);
     if (!dem) throw new Error('Demande ' + numero + ' introuvable');
     const cadre = await ouvrirCadre(siren);
     try {
@@ -529,27 +619,43 @@
   // ---------------------------------------------------------------------------
   // Export CSV (séparateur ; et BOM UTF-8 pour Excel)
   // ---------------------------------------------------------------------------
-  function exporterCsv(res, portefeuille, seulementNonLus) {
-    const cols = ['Date du scan', 'Groupe', 'SIREN', 'Dossier', 'N° demande', 'Objet', 'Service', 'Canal', 'Statut', 'Date création', 'Dernier message le', 'Non lu', 'Nouveau depuis le scan précédent', 'Lien messagerie'];
+  function exporterCsv(res, portefeuille, mode) {
     const cell = (v) => {
       const s = String(v ?? '');
       return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const lignes = [cols];
     const token = tokenDuDom();
-    for (const p of portefeuille) {
-      const d = res.dossiers[p.siren];
-      if (!d) continue;
-      const g = p.groupe || '';
-      const lien = lienDossier(d, token);
-      const dem = (d.demandes || []).filter((x) => !seulementNonLus || x.nonLu);
-      if (!dem.length && !seulementNonLus) lignes.push([fmt(d.lu), g, d.siren, d.nom, '', d.erreur ? 'ERREUR : ' + d.erreur : '(aucune demande)', '', '', '', '', '', '', '', lien]);
-      for (const x of dem) lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, x.service, x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', lien]);
+    const tel = UI.tel || {};
+    let lignes;
+    if (mode === 'synthese') {
+      lignes = [['Date du scan', 'Groupe', 'SIREN', 'Dossier', 'Non lus', 'Lus', 'Total', 'Dernier message le', 'Conversations enregistrées', 'Erreur', 'Lien messagerie']];
+      for (const p of portefeuille) {
+        const d = res.dossiers[p.siren] || { siren: p.siren, nom: p.nom, demandes: [] };
+        const c = compter(d);
+        lignes.push([fmt(d.lu), p.groupe || '', p.siren, d.nom || p.nom || '', c.nonLus, c.lus, c.total, c.dernier, c.enregistres, [d.erreur, d.erreurTel].filter(Boolean).join(' / '), lienDossier(d, token)]);
+      }
+    } else {
+      const seulementNonLus = mode === 'nonlus';
+      lignes = [['Date du scan', 'Groupe', 'SIREN', 'Dossier', 'N° demande', 'Objet', 'Service', 'Canal', 'Statut', 'Date création', 'Dernier message le', 'Non lu', 'Nouveau depuis le scan précédent', 'Conversation enregistrée', 'Fichier PDF', 'Lien messagerie']];
+      for (const p of portefeuille) {
+        const d = res.dossiers[p.siren];
+        if (!d) continue;
+        const g = p.groupe || '';
+        const lien = lienDossier(d, token);
+        const idx = (UI.index[p.siren] || {});
+        const dem = (d.demandes || []).filter((x) => !seulementNonLus || x.nonLu);
+        if (!dem.length && !seulementNonLus) lignes.push([fmt(d.lu), g, d.siren, d.nom, '', d.erreur ? 'ERREUR : ' + d.erreur : '(aucune demande)', '', '', '', '', '', '', '', '', '', lien]);
+        for (const x of dem) {
+          const f = idx[x.numero];
+          const ok = (f && f.pdf) || (tel[p.siren] || {})[x.numero];
+          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, x.service, x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', lien]);
+        }
+      }
     }
     const csv = '﻿' + lignes.map((l) => l.map(cell).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `messagerie-impots-${new Date().toISOString().slice(0, 10)}${seulementNonLus ? '-non-lus' : ''}.csv`;
+    a.download = `messagerie-impots-${new Date().toISOString().slice(0, 10)}${mode === 'nonlus' ? '-non-lus' : mode === 'synthese' ? '-par-dossier' : ''}.csv`;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -606,6 +712,22 @@
   #ami-root .chips label{border:1px solid #ccc;border-radius:14px;padding:2px 10px;cursor:pointer;white-space:nowrap}
   #ami-root .chips label.on{background:#000091;color:#fff;border-color:#000091}
   #ami-root .chips input{display:none}
+  #ami-root table.main>tbody>tr.dos{cursor:pointer}
+  #ami-root table.main>tbody>tr.dos:hover>td{background:#f5f5fe}
+  #ami-root table.main>tbody>tr.dos.open>td{background:#eef0ff;border-bottom-color:#eef0ff}
+  #ami-root td.car{width:18px;color:#000091;font-weight:700}
+  #ami-root th.num,#ami-root td.num{text-align:right}
+  #ami-root th.tri{color:#000091}
+  #ami-root tr.sub>td{background:#eef0ff;padding-top:0}
+  #ami-root table.dems{background:#fff;border:1px solid #dcdcf5;border-radius:6px;margin:4px 0 8px}
+  #ami-root table.dems th{position:static;background:#f6f6fb;font-size:12px;cursor:default}
+  #ami-root table.dems td{font-size:13px}
+  #ami-root td.fich{min-width:180px}
+  #ami-root td.fich button{margin:0 4px 4px 0}
+  #ami-root .pjs{display:flex;flex-direction:column;gap:2px;margin:2px 0 4px}
+  #ami-root .pjs a{color:#000091;font-size:12px;font-weight:400;text-decoration:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #ami-root .pjs a:hover{text-decoration:underline}
+  #ami-root .chips input[type=search]{min-width:380px}
   #ami-fab{position:fixed;right:18px;bottom:96px;z-index:2147482000;background:#000091;color:#fff;border:0;border-radius:24px;padding:10px 16px;font:600 14px system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
   #ami-fab b{background:#c9191e;border-radius:10px;padding:0 7px;margin-left:6px}
   `;
@@ -617,7 +739,46 @@
     document.head.appendChild(st);
   }
 
-  const UI = { filtre: '', seulementNonLus: true, tri: 'nonLus', groupe: '', message: '' };
+  const UI = { q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
+
+  // Fichiers déjà enregistrés dans le dossier de destination (relu à l'ouverture, après un scan ou un téléchargement)
+  async function rafraichirIndex() {
+    UI.tel = (await ATM.getValue(K_TELECHARGES, {})) || {};
+    UI.index = {};
+    UI.handles = {};
+    const dest = await dossierDest(false).catch(() => null);
+    if (!dest) return;
+    const res = await lireResultats();
+    const parSiren = {};
+    try {
+      for await (const [nom, h] of dest.entries()) {
+        if (h.kind !== 'directory') continue;
+        for (const s of nom.match(/\d{9}/g) || []) if (res.dossiers[s] && !parSiren[s]) parSiren[s] = h;
+      }
+    } catch (e) { console.warn('[Atelier] lecture du dossier de destination', e); return; }
+    for (const [siren, dir] of Object.entries(parSiren)) {
+      const d = res.dossiers[siren];
+      UI.handles[siren] = dir;
+      try { UI.index[siren] = await indexerSousDossier(dir, new Set((d.demandes || []).map((x) => x.numero))); } catch (e) { console.warn('[Atelier] index', siren, e); }
+    }
+  }
+
+  const cleDate = (fr) => { const iso = dateIso(fr); return iso === 'date-inconnue' ? '' : iso; };
+  function compter(d) {
+    const dem = d.demandes || [];
+    const idx = UI.index[d.siren] || {};
+    const tel = UI.tel[d.siren] || {};
+    const nonLus = dem.filter((x) => x.nonLu).length;
+    let dernier = '';
+    for (const x of dem) if (cleDate(x.dernierMessage) > cleDate(dernier)) dernier = x.dernierMessage;
+    return {
+      nonLus,
+      lus: dem.length - nonLus,
+      total: Math.max(d.total || 0, dem.length),
+      dernier,
+      enregistres: dem.filter((x) => (idx[x.numero] && idx[x.numero].pdf) || tel[x.numero]).length,
+    };
+  }
 
   async function afficherTableau() {
     styles();
@@ -628,28 +789,91 @@
       document.body.appendChild(root);
       document.documentElement.style.overflow = 'hidden';
     }
+    const scrollY = root.scrollTop;
     const portefeuille = await lirePortefeuille();
     const res = await lireResultats();
     const opts = await lireOptions();
     const destH = await idbGet('dest');
     const destOk = destH ? (await destH.queryPermission({ mode: 'readwrite' })) === 'granted' : false;
     const groupes = [...new Set(portefeuille.map(groupeDe))].sort((a, b) => a.localeCompare(b, 'fr'));
-    const groupesScan = new Set((opts.groupesScan || []).filter((g) => groupes.includes(g)));
+    const choisis = new Set((opts.groupesScan || []).filter((g) => groupes.includes(g)));
     const parGroupe = (g) => portefeuille.filter((p) => groupeDe(p) === g).length;
-    const dansFiltre = (p) => !UI.groupe || groupeDe(p) === UI.groupe;
-    const lignes = portefeuille.filter(dansFiltre).map((p) => ({ ...(res.dossiers[p.siren] || { siren: p.siren, nom: p.nom, jamais: true, nonLus: 0, demandes: [] }), groupe: p.groupe || '' }));
-    const nbNonLus = lignes.reduce((n, d) => n + (d.nonLus || 0), 0);
-    const nbDossiers = lignes.filter((d) => d.nonLus > 0).length;
+    const dansGroupes = (p) => !choisis.size || choisis.has(groupeDe(p));
+    const pfGroupes = portefeuille.filter(dansGroupes);
+    const lignes = pfGroupes.map((p) => {
+      const d = { ...(res.dossiers[p.siren] || { siren: p.siren, nom: p.nom, jamais: true, demandes: [] }), groupe: p.groupe || '' };
+      return { ...d, c: compter(d) };
+    });
+    const nbNonLus = lignes.reduce((n, d) => n + d.c.nonLus, 0);
+    const nbLus = lignes.reduce((n, d) => n + d.c.lus, 0);
+    const nbDossiersNL = lignes.filter((d) => d.c.nonLus > 0).length;
     const nbNouveaux = lignes.reduce((n, d) => n + (d.demandes || []).filter((x) => x.nouveau).length, 0);
-    const nbErreurs = lignes.filter((d) => d.erreur || d.erreurTel).length;
-    const q = UI.filtre.toLowerCase();
-    let vis = lignes.filter((d) => (!UI.seulementNonLus || d.nonLus > 0 || d.erreur || d.erreurTel) && (!q || (d.nom || '').toLowerCase().includes(q) || d.siren.includes(q)));
-    vis.sort(UI.tri === 'nom' ? (a, b) => (a.nom || a.siren).localeCompare(b.nom || b.siren, 'fr') : UI.tri === 'groupe' ? (a, b) => groupeDe(a).localeCompare(groupeDe(b), 'fr') || (a.nom || '').localeCompare(b.nom || '', 'fr') : (a, b) => (b.nonLus || 0) - (a.nonLus || 0) || (a.nom || '').localeCompare(b.nom || '', 'fr'));
+    const nbEnr = lignes.reduce((n, d) => n + d.c.enregistres, 0);
+    const enErreur = (d) => !!(d.erreur || d.erreurTel);
+    const nbErreurs = lignes.filter(enErreur).length;
+
+    // Recherche plein texte : sur le dossier (nom, SIREN) ou sur ses demandes (objet, n°, service, statut, canal)
+    const q = UI.q.trim().toLowerCase();
+    const demCorrespond = (x) => [x.numero, x.objet, x.service, x.statut, x.canal].some((v) => String(v || '').toLowerCase().includes(q));
+    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : true));
+    vis = vis.map((d) => {
+      if (!q) return { ...d, demVis: d.demandes || [] };
+      if ((d.nom || '').toLowerCase().includes(q) || d.siren.includes(q) || (d.groupe || '').toLowerCase().includes(q)) return { ...d, demVis: d.demandes || [] };
+      const m = (d.demandes || []).filter(demCorrespond);
+      return m.length ? { ...d, demVis: m, parRecherche: true } : null;
+    }).filter(Boolean);
+    const cmpNom = (a, b) => (a.nom || a.siren).localeCompare(b.nom || b.siren, 'fr');
+    const tris = {
+      nom: cmpNom,
+      groupe: (a, b) => groupeDe(a).localeCompare(groupeDe(b), 'fr') || cmpNom(a, b),
+      nonLus: (a, b) => b.c.nonLus - a.c.nonLus || cleDate(b.c.dernier).localeCompare(cleDate(a.c.dernier)) || cmpNom(a, b),
+      lus: (a, b) => b.c.lus - a.c.lus || cmpNom(a, b),
+      total: (a, b) => b.c.total - a.c.total || cmpNom(a, b),
+      dernier: (a, b) => cleDate(b.c.dernier).localeCompare(cleDate(a.c.dernier)) || cmpNom(a, b),
+      enr: (a, b) => b.c.enregistres - a.c.enregistres || cmpNom(a, b),
+    };
+    vis.sort(tris[UI.tri] || tris.nonLus);
     const token = tokenDuDom();
-    const nbCibles = groupesScan.size ? portefeuille.filter((p) => groupesScan.has(groupeDe(p))).length : portefeuille.length;
     const statut = SCAN.running
       ? `${SCAN.fait}/${SCAN.total} · ${esc(SCAN.courant)}${SCAN.telecharges ? ` · ${SCAN.telecharges} conversation(s) enregistrée(s)` : ''}`
       : UI.message || (res.interrompu ? `<span class="err">${esc(res.interrompu)}</span>` : res.duree ? `Scan de ${res.scannes ?? '?'} dossier(s) en ${Math.round(res.duree / 1000)} s${res.telecharges ? ` · <span class="ok">${res.telecharges} conversation(s) enregistrée(s)</span>` : ''}${res.erreursTel ? ` · <span class="err">${res.erreursTel} téléchargement(s) en erreur</span>` : ''}${res.sansDossierDest ? ' · <span class="err">aucun téléchargement : dossier de destination non autorisé</span>' : ''}` : '');
+    const th = (cle, lib, cls = '') => `<th data-tri="${cle}" class="${cls} ${UI.tri === cle ? 'tri' : ''}">${lib}${UI.tri === cle ? ' ▾' : ''}</th>`;
+
+    const ligneDemande = (d, x) => {
+      const f = (UI.index[d.siren] || {})[x.numero];
+      const telOk = (UI.tel[d.siren] || {})[x.numero] === x.dernierMessage;
+      const aJour = f && f.pdf && (telOk || !(UI.tel[d.siren] || {})[x.numero]);
+      const fichiers = f
+        ? `${f.pdf ? `<button class="sm pri" data-voir="${esc(d.siren)}|${esc(f.pdf)}" title="${esc(f.pdf)}">📄 Voir le PDF</button>` : ''}${f.pj.length ? `<div class="pjs">${f.pj.map((n) => `<a href="#" data-voir="${esc(d.siren)}|${esc(n)}" title="${esc(n)}">📎 ${esc(n.replace(/^\d{4}-\d{2}-\d{2} - \d+ - (PJ - )?/, ''))}</a>`).join('')}</div>` : ''}`
+        : '';
+      const dl = x.nonLu
+        ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|1" title="Ouvre la conversation (elle sera marquée comme lue) et l'enregistre en PDF avec ses pièces jointes">⬇ Télécharger</button>`
+        : !aJour ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|0" title="Enregistre la conversation en PDF avec ses pièces jointes">⬇ ${f && f.pdf ? 'Mettre à jour' : 'Télécharger'}</button>` : '';
+      return `<tr class="${x.nonLu ? 'unread' : ''}">
+        <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}</td>
+        <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(x.service)}</td><td>${esc(x.statut)}</td>
+        <td>${esc(x.dateCreation)}</td><td>${esc(x.dernierMessage)}</td>
+        <td class="fich">${fichiers}${dl}</td></tr>`;
+    };
+    const ligneDossier = (d) => {
+      const ouvert = UI.ouverts.has(d.siren) || (q && d.parRecherche);
+      return `<tr class="dos ${d.c.nonLus ? 'unread' : ''} ${ouvert ? 'open' : ''}" data-tog="${esc(d.siren)}">
+        <td class="car">${(d.demandes || []).length ? (ouvert ? '▾' : '▸') : ''}</td>
+        <td>${d.groupe ? `<span class="pill grp">${esc(d.groupe)}</span>` : ''}</td>
+        <td>${esc(d.nom || '(nom lu au prochain scan)')}<div class="muted" style="font-weight:400">${esc(d.siren)}</div>
+          ${d.erreur ? `<div class="err">⚠ ${esc(d.erreur)}</div>` : ''}${d.erreurTel ? `<div class="err">⚠ Téléchargement : ${esc(d.erreurTel)}</div>` : ''}${d.jamais ? '<div class="muted">Pas encore scanné</div>' : ''}${d.partiel ? `<div><span class="pill warn">${(d.demandes || []).length} demandes lues sur ${d.total}</span></div>` : ''}${d.ancien ? `<div class="muted" style="font-weight:400">Résultat du ${esc(fmt(d.lu))}</div>` : ''}</td>
+        <td class="num">${d.c.nonLus ? `<span class="pill red">${d.c.nonLus}</span>` : '<span class="pill">0</span>'}</td>
+        <td class="num">${d.c.lus}</td><td class="num">${d.c.total}</td>
+        <td>${esc(d.c.dernier)}</td>
+        <td class="num">${d.c.enregistres}${d.c.total ? `<span class="muted"> / ${d.c.total}</span>` : ''}</td>
+        <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
+        <td style="white-space:nowrap">${token ? `<button class="sm" data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Messagerie ↗</button>` : ''}</td>
+      </tr>${ouvert && d.demVis.length ? `<tr class="sub"><td></td><td colspan="9">
+        <table class="dems"><thead><tr><th>État</th><th>N°</th><th>Objet</th><th>Service</th><th>Statut</th><th>Créée le</th><th>Dernier message</th><th>Fichiers</th></tr></thead>
+        <tbody>${d.demVis.map((x) => ligneDemande(d, x)).join('')}</tbody></table>
+        ${q && d.parRecherche && d.demVis.length < (d.demandes || []).length ? `<div class="muted">${d.demVis.length} demande(s) sur ${(d.demandes || []).length} correspondent à la recherche.</div>` : ''}
+      </td></tr>` : ''}`;
+    };
 
     root.innerHTML = `
       <div class="ami-top"><h1>📬 Messagerie du portefeuille</h1>
@@ -657,45 +881,39 @@
         <button id="ami-close">Fermer</button></div>
       <div class="ami-wrap">
         <div class="kpis" style="margin-bottom:16px">
-          <div class="kpi ${nbNonLus ? 'alert' : ''}"><b>${nbNonLus}</b>demande(s) avec message non lu</div>
-          <div class="kpi"><b>${nbDossiers}</b>dossier(s) concerné(s) sur ${lignes.length}${UI.groupe ? ' (' + esc(UI.groupe) + ')' : ''}</div>
+          <div class="kpi ${nbNonLus ? 'alert' : ''}"><b>${nbNonLus}</b>demande(s) non lue(s), dans ${nbDossiersNL} dossier(s)</div>
+          <div class="kpi"><b>${nbLus}</b>demande(s) lue(s)</div>
           <div class="kpi"><b>${nbNouveaux}</b>nouveau(x) depuis le scan précédent</div>
+          <div class="kpi"><b>${nbEnr}</b>conversation(s) enregistrée(s)</div>
           <div class="kpi ${nbErreurs ? 'alert' : ''}"><b>${nbErreurs}</b>dossier(s) en erreur</div>
         </div>
         <div class="ami-card">
-          <div class="row chips" style="margin-bottom:10px"><b>Scanner :</b>
-            <label class="${groupesScan.size ? '' : 'on'}"><input type="checkbox" data-gscan="" ${groupesScan.size ? '' : 'checked'}>Toutes les sociétés (${portefeuille.length})</label>
-            ${groupes.map((g) => `<label class="${groupesScan.has(g) ? 'on' : ''}"><input type="checkbox" data-gscan="${esc(g)}" ${groupesScan.has(g) ? 'checked' : ''}>${esc(g)} (${parGroupe(g)})</label>`).join('')}
+          <div class="row chips" style="margin-bottom:10px"><b>Groupes :</b>
+            <label class="${choisis.size ? '' : 'on'}"><input type="checkbox" data-grp-sel="" ${choisis.size ? '' : 'checked'}>Toutes les sociétés (${portefeuille.length})</label>
+            ${groupes.map((g) => `<label class="${choisis.has(g) ? 'on' : ''}"><input type="checkbox" data-grp-sel="${esc(g)}" ${choisis.has(g) ? 'checked' : ''}>${esc(g)} (${parGroupe(g)})</label>`).join('')}
           </div>
           <div class="row">
-            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${nbCibles} société(s)`}</button>
+            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${choisis.size} groupe(s) (${pfGroupes.length} société(s))` : `les ${portefeuille.length} sociétés`}`}</button>
             ${SCAN.running ? '<button id="ami-stop">Arrêter</button>' : ''}
+            <button id="ami-csv-syn">⬇ CSV par dossier</button>
             <button id="ami-csv-nl">⬇ CSV des non lus</button>
             <button id="ami-csv-all">⬇ CSV de toutes les demandes</button>
             <span class="muted" id="ami-status">${statut}</span>
           </div>
           ${SCAN.running ? `<div class="bar"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
-          <p class="muted" style="margin:10px 0 0">Le scan lit la liste « Mes échanges » de chaque dossier sans ouvrir les conversations non lues : rien n'est marqué comme lu. ${opts.telechargerLus ? 'Les conversations déjà lues, nouvelles ou modifiées, sont enregistrées dans le dossier de destination.' : ''} Il change le dossier en cours de la session, comme un choix de dossier à la main.</p>
+          <p class="muted" style="margin:10px 0 0">Les groupes cochés servent à la fois à l'affichage, aux exports CSV et au scan. Le scan lit la liste « Mes échanges » de chaque dossier (toutes les pages) sans ouvrir les conversations non lues : rien n'est marqué comme lu. ${opts.telechargerLus ? 'Les conversations déjà lues, nouvelles ou modifiées, sont enregistrées dans le dossier de destination.' : ''} Il change le dossier en cours de la session, comme un choix de dossier à la main.</p>
         </div>
         <div class="ami-card">
-          <div class="row" style="margin-bottom:10px">
-            <input type="search" id="ami-q" placeholder="Filtrer par nom ou SIREN" value="${esc(UI.filtre)}">
-            <select id="ami-g"><option value="">Tous les groupes</option>${groupes.map((g) => `<option ${UI.groupe === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-            <label><input type="checkbox" id="ami-only" ${UI.seulementNonLus ? 'checked' : ''}> Seulement les dossiers avec non lus (ou en erreur)</label>
-            <span class="muted">${vis.length} dossier(s) affiché(s)</span>
+          <div class="row chips" style="margin-bottom:10px">
+            <input type="search" id="ami-q" placeholder="Rechercher : société, SIREN, objet, n° de demande, service…" value="${esc(UI.q)}">
+            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
+            <span class="muted">${vis.length} dossier(s) affiché(s) · cliquer sur une ligne pour voir ses conversations</span>
+            <button class="sm" id="ami-tout-ouvrir">Tout déplier</button><button class="sm" id="ami-tout-fermer">Tout replier</button>
           </div>
-          <table><thead><tr><th data-tri="nom">Dossier</th><th data-tri="groupe">Groupe</th><th data-tri="nonLus">Non lus</th><th>Demandes avec message non lu</th><th>Lu le</th><th></th></tr></thead><tbody>
-          ${vis.map((d) => `<tr class="${d.nonLus ? 'unread' : ''}">
-            <td>${esc(d.nom || '(nom lu au prochain scan)')}<div class="muted" style="font-weight:400">${esc(d.siren)}</div></td>
-            <td>${d.groupe ? `<span class="pill grp">${esc(d.groupe)}</span>` : ''}</td>
-            <td>${d.nonLus ? `<span class="pill red">${d.nonLus}</span>` : '<span class="pill">0</span>'}</td>
-            <td>${d.erreur ? `<div class="err">⚠ ${esc(d.erreur)}</div>` : ''}${d.erreurTel ? `<div class="err">⚠ Téléchargement : ${esc(d.erreurTel)}</div>` : ''}${d.jamais ? '<span class="muted">Pas encore scanné</span>' : ''}${d.partiel ? `<div><span class="pill warn">plus de ${d.demandes.length} demandes</span> <span class="muted">seule la 1re page a été lue</span></div>` : ''}
-              ${(d.demandes || []).filter((x) => x.nonLu).map((x) => `<div class="dem">${x.nouveau ? '<span class="pill new">nouveau</span> ' : ''}${esc(x.objet)} <span class="muted">· ${esc(x.service)} · n° ${esc(x.numero)} · dernier message le ${esc(x.dernierMessage)} · ${esc(x.statut)}</span> <button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}" title="Ouvre la conversation (elle sera marquée comme lue) et l'enregistre en PDF avec ses pièces jointes">⬇ Télécharger</button></div>`).join('')}
-              ${d.ancien ? `<div class="muted">Résultat du scan du ${esc(fmt(d.lu))} (non relu au dernier scan)</div>` : ''}</td>
-            <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
-            <td style="white-space:nowrap">${token ? `<button data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Ouvrir la messagerie ↗</button>` : ''}</td>
-          </tr>`).join('') || `<tr><td colspan="6" class="muted">${portefeuille.length ? 'Aucun dossier avec message non lu.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
+          <table class="main"><thead><tr><th></th>${th('groupe', 'Groupe')}${th('nom', 'Dossier')}${th('nonLus', 'Non lus', 'num')}${th('lus', 'Lus', 'num')}${th('total', 'Total', 'num')}${th('dernier', 'Dernier message')}${th('enr', 'Enregistrées', 'num')}<th>Scanné le</th><th></th></tr></thead><tbody>
+          ${vis.map(ligneDossier).join('') || `<tr><td colspan="10" class="muted">${portefeuille.length ? 'Aucun dossier ne correspond.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
           </tbody></table>
+          ${destH && !destOk ? '<p class="err">Les fichiers déjà enregistrés ne sont pas affichés : l\'accès au dossier de destination est à réautoriser (carte ci-dessous).</p>' : ''}
         </div>
         <div class="ami-card">
           <h2>Téléchargement des conversations</h2>
@@ -705,7 +923,7 @@
             ${destH && !destOk ? '<button id="ami-dest-auth">Réautoriser</button>' : ''}
           </div>
           <label style="display:block;margin-top:8px"><input type="checkbox" id="ami-tel-lus" ${opts.telechargerLus ? 'checked' : ''}> Au scan, enregistrer les conversations déjà lues, nouvelles ou modifiées depuis le dernier enregistrement (PDF + pièces jointes + accusés de réception)</label>
-          <p class="muted" style="margin:8px 0 0">Un sous-dossier « Nom - SIREN » par société. Fichiers : « AAAA-MM-JJ - n° - objet.pdf » (date de création de la demande : une conversation modifiée remplace son PDF) et « AAAA-MM-JJ - n° - PJ - nom du fichier ». Les conversations non lues ne sont jamais ouvertes automatiquement : bouton « ⬇ Télécharger » sur la ligne.</p>
+          <p class="muted" style="margin:8px 0 0">Un sous-dossier par société : un dossier existant dont le nom contient le SIREN, sinon « Nom - SIREN ». Fichiers : « AAAA-MM-JJ - n° - objet.pdf » (date de création de la demande : une conversation modifiée remplace son PDF) et « AAAA-MM-JJ - n° - PJ - nom du fichier ». Tout fichier dont le nom contient le n° de la demande est reconnu et peut être ouvert. Les conversations non lues ne sont jamais ouvertes automatiquement.</p>
         </div>
         <div class="ami-card">
           <details ${portefeuille.length ? '' : 'open'}><summary>Portefeuille (${portefeuille.length} SIREN, ${groupes.length} groupe(s))</summary>
@@ -725,23 +943,31 @@
         </div>
         <p class="muted">Atelier Messagerie impôts · extension ${esc(ATM.extVersion || '')} · modules ${esc(ATM.build || '')}</p>
       </div>`;
+    root.scrollTop = scrollY;
 
     const $ = (s) => root.querySelector(s);
     const message = (m) => { UI.message = m; const st = $('#ami-status'); if (st) st.innerHTML = m; };
     $('#ami-close').onclick = fermer;
     $('#ami-scan').onclick = demarrer;
     if ($('#ami-stop')) $('#ami-stop').onclick = () => { SCAN.stop = true; };
-    const filtrePortefeuille = () => portefeuille.filter(dansFiltre);
-    $('#ami-csv-nl').onclick = () => exporterCsv(res, filtrePortefeuille(), true);
-    $('#ami-csv-all').onclick = () => exporterCsv(res, filtrePortefeuille(), false);
+    $('#ami-csv-syn').onclick = () => exporterCsv(res, pfGroupes, 'synthese');
+    $('#ami-csv-nl').onclick = () => exporterCsv(res, pfGroupes, 'nonlus');
+    $('#ami-csv-all').onclick = () => exporterCsv(res, pfGroupes, 'toutes');
     let t;
-    $('#ami-q').oninput = (e) => { clearTimeout(t); UI.filtre = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
-    $('#ami-g').onchange = (e) => { UI.groupe = e.target.value; afficherTableau(); };
-    $('#ami-only').onchange = (e) => { UI.seulementNonLus = e.target.checked; afficherTableau(); };
-    root.querySelectorAll('th[data-tri]').forEach((th) => (th.onclick = () => { UI.tri = th.dataset.tri; afficherTableau(); }));
-    root.querySelectorAll('[data-gscan]').forEach((cb) => (cb.onchange = async () => {
-      const g = cb.dataset.gscan;
-      let sel = new Set(groupesScan);
+    $('#ami-q').oninput = (e) => { clearTimeout(t); UI.q = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
+    root.querySelectorAll('[data-vue]').forEach((r) => (r.onchange = () => { UI.vue = r.dataset.vue; afficherTableau(); }));
+    root.querySelectorAll('th[data-tri]').forEach((h) => (h.onclick = () => { UI.tri = h.dataset.tri; afficherTableau(); }));
+    $('#ami-tout-ouvrir').onclick = () => { vis.forEach((d) => (d.demandes || []).length && UI.ouverts.add(d.siren)); afficherTableau(); };
+    $('#ami-tout-fermer').onclick = () => { UI.ouverts.clear(); afficherTableau(); };
+    root.querySelectorAll('tr[data-tog]').forEach((tr) => (tr.onclick = (e) => {
+      if (e.target.closest('button,a,input')) return;
+      const s = tr.dataset.tog;
+      if (UI.ouverts.has(s)) UI.ouverts.delete(s); else UI.ouverts.add(s);
+      afficherTableau();
+    }));
+    root.querySelectorAll('[data-grp-sel]').forEach((cb) => (cb.onchange = async () => {
+      const g = cb.dataset.grpSel;
+      let sel = new Set(choisis);
       if (!g) sel = new Set();
       else if (cb.checked) sel.add(g);
       else sel.delete(g);
@@ -750,25 +976,45 @@
     }));
     // Ouverture synchrone au clic (pas de blocage de fenêtre surgissante) ; le dossier devient le dossier en cours de la session.
     root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => window.open(b.dataset.open, '_blank', 'noopener')));
+    // Fichier enregistré : lu dans le dossier de destination et ouvert dans un onglet (PDF affiché par Chrome)
+    root.querySelectorAll('[data-voir]').forEach((b) => (b.onclick = async (e) => {
+      e.preventDefault();
+      const i = b.dataset.voir.indexOf('|');
+      const siren = b.dataset.voir.slice(0, i), nom = b.dataset.voir.slice(i + 1);
+      const w = window.open('', '_blank');
+      try {
+        const dir = UI.handles[siren];
+        if (!dir) throw new Error('dossier de la société introuvable');
+        const f = await (await dir.getFileHandle(nom)).getFile();
+        const url = URL.createObjectURL(f);
+        if (w) w.location.href = url; else window.open(url, '_blank');
+        setTimeout(() => URL.revokeObjectURL(url), 10 * 60000);
+      } catch (err) {
+        if (w) w.close();
+        message(`<span class="err">Impossible d'ouvrir « ${esc(nom)} » : ${esc(err.message)}</span>`);
+      }
+    }));
     root.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
-      const [siren, numero] = b.dataset.dl.split('|');
+      const [siren, numero, nonLu] = b.dataset.dl.split('|');
       if (SCAN.running) return;
-      if (!confirm(`Télécharger la demande n° ${numero} ?\n\nPour lire son contenu, la conversation va être ouverte : elle sera marquée comme LUE sur impots.gouv.fr.`)) return;
+      if (nonLu === '1' && !confirm(`Télécharger la demande n° ${numero} ?\n\nPour lire son contenu, la conversation va être ouverte : elle sera marquée comme LUE sur impots.gouv.fr.`)) return;
       b.disabled = true;
       b.textContent = 'Téléchargement…';
       try {
-        const r = await telechargerNonLu(siren, numero);
+        const r = await telechargerDemande(siren, numero);
         UI.message = `<span class="ok">Demande ${esc(numero)} enregistrée${r.nbPj ? ` avec ${r.nbPj} pièce(s) jointe(s)` : ''}${r.erreursPj ? ` (${r.erreursPj} pièce(s) jointe(s) en erreur)` : ''}.</span>`;
       } catch (e) {
         UI.message = `<span class="err">Demande ${esc(numero)} : ${esc(e.message)}</span>`;
       }
+      await rafraichirIndex();
       afficherTableau();
     }));
     $('#ami-dest').onclick = async () => {
       try { const h = await choisirDossier(); UI.message = `<span class="ok">Dossier de destination : ${esc(h.name)}</span>`; } catch (e) { if (e.name !== 'AbortError') UI.message = `<span class="err">${esc(e.message)}</span>`; }
+      await rafraichirIndex();
       afficherTableau();
     };
-    if ($('#ami-dest-auth')) $('#ami-dest-auth').onclick = async () => { await dossierDest(true); afficherTableau(); };
+    if ($('#ami-dest-auth')) $('#ami-dest-auth').onclick = async () => { await dossierDest(true); await rafraichirIndex(); afficherTableau(); };
     $('#ami-tel-lus').onchange = async (e) => { await ecrireOptions({ telechargerLus: e.target.checked }); afficherTableau(); };
 
     const enregistrer = async (entrees, remplacer) => {
@@ -824,6 +1070,7 @@
     } catch (e) {
       erreur = e.message;
     }
+    await rafraichirIndex().catch(() => {});
     if (erreur) UI.message = `<span class="err">${esc(erreur)}</span>`;
     await afficherTableau();
   }
@@ -842,7 +1089,7 @@
     if (!b) {
       b = document.createElement('button');
       b.id = 'ami-fab';
-      b.onclick = () => { history.replaceState(null, '', HASH); b.remove(); afficherTableau(); };
+      b.onclick = () => { history.replaceState(null, '', HASH); b.remove(); rafraichirIndex().catch(() => {}).then(afficherTableau); };
       document.body.appendChild(b);
     }
     const res = await lireResultats();
@@ -855,10 +1102,10 @@
     if (location.hash === HASH_SCAN) {
       history.replaceState(null, '', HASH);
       document.getElementById('ami-fab')?.remove();
-      afficherTableau().then(demarrer);
+      rafraichirIndex().catch(() => {}).then(afficherTableau).then(demarrer);
     } else if (location.hash === HASH) {
       document.getElementById('ami-fab')?.remove();
-      afficherTableau();
+      rafraichirIndex().catch(() => {}).then(afficherTableau);
     } else if (!document.getElementById('ami-root')) {
       bouton();
     }
