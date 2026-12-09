@@ -8,15 +8,10 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.6.1",
+    "version": "1.6.2",
     "date": "2026-12-09",
     "notes": [
-      "Un seul ascenseur vertical ; le panneau de filtres se replie avec une flèche (choix mémorisé).",
-      "Bouton « Scanner les x sociétés » placé juste sous les groupes.",
-      "« Demande traitée » et « Terminé » regroupés sous « Terminé ».",
-      "Mention « Résultat du … » sous le SIREN retirée (la colonne Scanné le donne déjà la date).",
-      "Message « session expirée, reconnectez-vous » quand la session impots.gouv.fr n'est plus active.",
-      "Bouton Messagerie placé dans l'en-tête impots.gouv.fr, à gauche de « Gérer mon espace »."
+      "Bouton « Messagerie du portefeuille » de l'en-tête rendu bien visible (bouton bleu plein) avec le nombre de non lus toujours affiché, même à 0."
     ]
   },
   "defaultMatches": [
@@ -100,6 +95,13 @@
   ],
   "connect": [],
   "versions": [
+    {
+      "version": "1.6.2",
+      "date": "2026-12-09",
+      "notes": [
+        "Bouton « Messagerie du portefeuille » de l'en-tête rendu bien visible (bouton bleu plein) avec le nombre de non lus toujours affiché, même à 0."
+      ]
+    },
     {
       "version": "1.6.1",
       "date": "2026-12-09",
