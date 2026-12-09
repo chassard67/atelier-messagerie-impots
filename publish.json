@@ -8,10 +8,14 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.4.0",
-    "date": "2026-12-08",
+    "version": "1.5.0",
+    "date": "2026-12-09",
     "notes": [
-      "Vue « Non téléchargés » : n'affiche que les dossiers dont des conversations ne sont pas encore enregistrées (ou ont changé depuis), avec un repère « N à télécharger ». La case en tête du tableau les sélectionne tous, puis « Télécharger les conversations de la sélection »."
+      "Bouton « Scanner » sur chaque société.",
+      "Fenêtre ⚙ Paramétrage : dossier de téléchargement, exports CSV, portefeuille (SIREN et groupes), sauvegarde, historique, versions. La fenêtre principale ne garde que le tableau de bord.",
+      "Historique daté des scans, téléchargements, nouveaux messages, passages en lu, erreurs (12 mois), filtrable et exportable ; journal _Atelier/historique.csv dans le dossier des messages.",
+      "Suivi par demande : vue le, lue le, enregistrée le ; case « traité » et commentaire.",
+      "Sauvegarde automatique des réglages dans _Atelier/atelier-messagerie-reglages.json (+ une copie datée par jour), restauration depuis ce fichier ou une copie."
     ]
   },
   "defaultMatches": [
@@ -93,5 +97,58 @@
       ]
     }
   ],
-  "connect": []
+  "connect": [],
+  "versions": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-09",
+      "notes": [
+        "Bouton « Scanner » sur chaque société.",
+        "Fenêtre ⚙ Paramétrage : dossier de téléchargement, exports CSV, portefeuille (SIREN et groupes), sauvegarde, historique, versions. La fenêtre principale ne garde que le tableau de bord.",
+        "Historique daté des scans, téléchargements, nouveaux messages, passages en lu, erreurs (12 mois), filtrable et exportable ; journal _Atelier/historique.csv dans le dossier des messages.",
+        "Suivi par demande : vue le, lue le, enregistrée le ; case « traité » et commentaire.",
+        "Sauvegarde automatique des réglages dans _Atelier/atelier-messagerie-reglages.json (+ une copie datée par jour), restauration depuis ce fichier ou une copie."
+      ]
+    },
+    {
+      "version": "1.4.0",
+      "date": "2026-12-08",
+      "notes": [
+        "Vue « Non téléchargés » et repère « N à télécharger » par dossier."
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-08",
+      "notes": [
+        "Cases à cocher sur les dossiers et bouton « Télécharger les conversations de la sélection » (non lues seulement sur option, avec confirmation).",
+        "Chaque outil ne s'active plus que sur ses propres pages (plus de bouton « Exporter PDF » sur Mes services)."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-12-08",
+      "notes": [
+        "Tableau par dossier (non lus, lus, total, dernier message, conversations enregistrées), lignes dépliables.",
+        "Voir le PDF et les pièces jointes depuis le dossier de destination.",
+        "Un seul filtre de groupes pour l'affichage, les CSV et le scan ; recherche plein texte ; lecture au-delà de 50 demandes ; CSV par dossier."
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-08",
+      "notes": [
+        "Groupes de sociétés, scan par groupe.",
+        "Téléchargement des conversations en PDF avec pièces jointes dans un dossier du poste (un sous-dossier par société).",
+        "Boutons flottants qui ne se chevauchent plus."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-08",
+      "notes": [
+        "Première version : tableau de bord des messages non lus du portefeuille, export CSV, reprise des outils du script Tampermonkey (export PDF, liste des dossiers, recherche SIREN, PDF TVA, déclaration par un tiers)."
+      ]
+    }
+  ]
 }

@@ -135,6 +135,7 @@ export function build({ zip = false } = {}) {
     config: publishCfg.config || {},
     announcement: publishCfg.announcement || null,
     release: publishCfg.release || null,
+    versions: publishCfg.versions || [],
     dependencies: publishCfg.dependencies || {},
     catalog: publishCfg.catalog || [],
     scripts,
@@ -182,7 +183,8 @@ export function build({ zip = false } = {}) {
       .replaceAll('{{EXT_VERSION}}', extManifest.version)
       .replaceAll('{{RELEASE}}', manifest.release ? manifest.release.version : extManifest.version)
       .replaceAll('{{BUILD}}', manifest.build)
-      .replaceAll('{{MODULE_ROWS}}', rows);
+      .replaceAll('{{MODULE_ROWS}}', rows)
+      .replaceAll('{{VERSIONS}}', (publishCfg.versions || []).map((v) => `<li><b>${v.version}</b> <span class="muted">(${v.date})</span><ul>${v.notes.map((n) => `<li>${n.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</li>`).join('')}</ul></li>`).join(''));
     fs.writeFileSync(path.join(DIST, 'index.html'), html);
     // Copie des éventuelles ressources du site (captures, images…).
     for (const f of fs.readdirSync(path.join(ROOT, 'site'))) {

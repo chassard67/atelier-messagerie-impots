@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.4.0
+// @version      1.5.0
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,10 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.5.0 (2026-12-09) : bouton « Scanner » par société ; fenêtre ⚙ Paramétrage (dossier, CSV, portefeuille, sauvegarde,
+//                        historique, versions) ; historique 12 mois + _Atelier/historique.csv ; suivi par demande
+//                        (vue, lue, enregistrée, traitée, commentaire) ; sauvegarde automatique des réglages en JSON
+//                        dans _Atelier (+ copie du jour) et restauration.
 //   1.4.0 (2026-12-08) : vue « Non téléchargés » (dossiers dont des conversations ne sont pas encore enregistrées ou ont
 //                        changé depuis) et repère « N à télécharger » par dossier.
 //   1.3.0 (2026-12-08) : cases à cocher sur les dossiers et bouton « Télécharger les conversations de la sélection »
@@ -49,6 +53,10 @@
   const K_RESULTATS = 'ami-resultats';
   const K_OPTIONS = 'ami-options';
   const K_TELECHARGES = 'ami-telecharges'; // { siren: { numero: dernierMessage } }
+  const K_HISTO = 'ami-historique';
+  const K_SUIVI = 'ami-suivi';
+  const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
+  const VERSION = '1.5.0';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -74,7 +82,7 @@
   const lirePortefeuille = async () => (await ATM.getValue(K_PORTEFEUILLE, [])) || [];
   const lireResultats = async () => (await ATM.getValue(K_RESULTATS, null)) || { at: null, dossiers: {} };
   const lireOptions = async () => ({ telechargerLus: true, groupesScan: [], ...((await ATM.getValue(K_OPTIONS, null)) || {}) });
-  const ecrireOptions = async (o) => ATM.setValue(K_OPTIONS, { ...(await lireOptions()), ...o });
+  const ecrireOptions = async (o) => set(K_OPTIONS, { ...(await lireOptions()), ...o });
 
   // Lignes « SIREN [séparateur] groupe » (collage Excel sur 2 colonnes, CSV, liste libre). Le groupe est facultatif.
   function lireLignes(texte) {
@@ -153,6 +161,105 @@
     const w = await fh.createWritable();
     await w.write(donnees);
     await w.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Historique, suivi par demande, sauvegarde des réglages (dossier « _Atelier » du dossier des messages)
+  // ---------------------------------------------------------------------------
+  const DOSSIER_ATELIER = '_Atelier';
+  const FICHIER_REGLAGES = 'atelier-messagerie-reglages.json';
+  const DUREE_HISTO = 365 * 86400000; // 12 mois
+  const TYPES_HISTO = {
+    scan: 'Scan',
+    'scan-dossier': 'Scan d’une société',
+    'telechargement-selection': 'Téléchargement de sélection',
+    telechargement: 'Conversation enregistrée',
+    'nouveau-non-lu': 'Nouveau message non lu',
+    'devenu-lu': 'Message passé en lu',
+    traite: 'Suivi (traité / commentaire)',
+    erreur: 'Erreur',
+    sauvegarde: 'Sauvegarde',
+    restauration: 'Restauration',
+    portefeuille: 'Portefeuille modifié',
+  };
+  const COLS_HISTO = ['Date', 'Type', 'SIREN', 'Dossier', 'N° demande', 'Objet', 'Détail'];
+  const ligneHisto = (e) => [fmt(e.t), TYPES_HISTO[e.type] || e.type, e.siren || '', e.nom || '', e.numero || '', e.objet || '', e.detail || ''];
+  const celluleCsv = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+
+  // Écritures en file (pas deux écritures simultanées du même fichier)
+  let fileEcriture = Promise.resolve();
+  const enFile = (fn) => (fileEcriture = fileEcriture.then(fn, fn).catch((e) => console.warn('[Atelier]', e)));
+
+  let tamponJournal = [];
+  let tJournal = null;
+  async function journal(type, data = {}) {
+    const e = { t: new Date().toISOString(), type, ...data };
+    await enFile(async () => {
+      const lim = Date.now() - DUREE_HISTO;
+      const h = ((await ATM.getValue(K_HISTO, [])) || []).filter((x) => Date.parse(x.t) >= lim);
+      h.push(e);
+      await ATM.setValue(K_HISTO, h.slice(-20000));
+    });
+    tamponJournal.push(e);
+    clearTimeout(tJournal);
+    tJournal = setTimeout(() => enFile(ecrireJournalCsv), 2000);
+  }
+  async function dossierAtelier(dest) {
+    return dest.getDirectoryHandle(DOSSIER_ATELIER, { create: true });
+  }
+  async function ecrireJournalCsv() {
+    if (!tamponJournal.length) return;
+    const dest = await dossierDest(false).catch(() => null);
+    if (!dest) return; // gardé en mémoire, écrit à la prochaine occasion
+    const lignes = tamponJournal;
+    tamponJournal = [];
+    const fh = await (await dossierAtelier(dest)).getFileHandle('historique.csv', { create: true });
+    const taille = (await fh.getFile()).size;
+    const w = await fh.createWritable({ keepExistingData: true });
+    await w.seek(taille);
+    await w.write((taille ? '' : '﻿' + COLS_HISTO.join(';') + '\r\n') + lignes.map((e) => ligneHisto(e).map(celluleCsv).join(';')).join('\r\n') + '\r\n');
+    await w.close();
+  }
+
+  // Suivi par demande : { siren: { numero: { vu, lu, enr, traite, traiteLe, com } } }
+  const lireSuivi = async () => (await ATM.getValue(K_SUIVI, {})) || {};
+
+  // Sauvegarde des réglages : automatique (3 s après un changement) et manuelle
+  const CLES_SAUVEGARDE = [K_PORTEFEUILLE, K_OPTIONS, K_TELECHARGES, K_SUIVI, K_HISTO];
+  let tSauvegarde = null;
+  function planifierSauvegarde() {
+    clearTimeout(tSauvegarde);
+    tSauvegarde = setTimeout(() => enFile(() => sauvegarder(false)), 3000);
+  }
+  async function set(k, v) {
+    await ATM.setValue(k, v);
+    if (CLES_SAUVEGARDE.includes(k)) planifierSauvegarde();
+  }
+  async function sauvegarder(manuel) {
+    const dest = await dossierDest(!!manuel).catch(() => null);
+    if (!dest) { if (manuel) throw new Error('Choisissez d’abord le dossier de téléchargement (onglet « Dossier »).'); return null; }
+    const dir = await dossierAtelier(dest);
+    const date = new Date().toISOString();
+    const donnees = {};
+    for (const k of CLES_SAUVEGARDE) donnees[k] = await ATM.getValue(k, null);
+    const json = JSON.stringify({ application: 'atelier-messagerie-impots', module: VERSION, date, donnees }, null, 1);
+    await ecrire(dir, FICHIER_REGLAGES, json);
+    await ecrire(await dir.getDirectoryHandle('sauvegardes', { create: true }), `reglages-${date.slice(0, 10)}.json`, json);
+    await ATM.setValue(K_SAUVEGARDE, date);
+    return date;
+  }
+  async function lireSauvegardeDuDossier() {
+    const dest = await dossierDest(true);
+    if (!dest) throw new Error('Choisissez d’abord le dossier de téléchargement.');
+    const f = await (await (await dossierAtelier(dest)).getFileHandle(FICHIER_REGLAGES)).getFile();
+    return f.text();
+  }
+  async function restaurer(texte) {
+    const s = JSON.parse(texte);
+    if (!s || s.application !== 'atelier-messagerie-impots' || !s.donnees) throw new Error('Ce fichier n’est pas une sauvegarde de l’Atelier Messagerie.');
+    for (const k of CLES_SAUVEGARDE) if (k in s.donnees && s.donnees[k] !== null) await ATM.setValue(k, s.donnees[k]);
+    await journal('restauration', { detail: `sauvegarde du ${fmt(s.date)}` });
+    return s;
   }
 
   // ---------------------------------------------------------------------------
@@ -491,12 +598,16 @@
     const inclureNonLus = !!(selection && selection.inclureNonLus);
     // Dossier de destination : obtenu ici, pendant le clic (Chrome peut redemander l'autorisation)
     let dest = null;
-    if (opts.telechargerLus || selection) dest = await dossierDest(true);
-    if (selection && !dest) throw new Error('Choisissez d’abord le dossier de destination (section « Téléchargement des conversations »).');
+    const exigeDest = !!selection && selection.type !== 'scan-dossier';
+    if (opts.telechargerLus || exigeDest) dest = await dossierDest(true);
+    if (exigeDest && !dest) throw new Error('Choisissez d’abord le dossier de destination (section « Téléchargement des conversations »).');
     Object.assign(SCAN, { running: true, stop: false, fait: 0, total: cibles.length, courant: '', telecharges: 0, erreursTel: 0 });
     const debut = Date.now();
     const precedent = await lireResultats();
     const dejaTel = (await ATM.getValue(K_TELECHARGES, {})) || {};
+    const suivi = await lireSuivi();
+    const typeScan = selection ? selection.type || 'telechargement-selection' : 'scan';
+    let nbNouveaux = 0;
     const res = { at: new Date().toISOString(), enCours: true, dossiers: {}, groupes: [...groupes] };
     let fatal = null;
     try {
@@ -516,6 +627,24 @@
           try { r = await scannerDossier(token, d.siren); } catch (e2) { if (e2.fatal) { fatal = e2; break; } r = { erreur: e2.message }; }
         }
         const demandes = (r.demandes || []).map((x) => ({ ...x, nouveau: x.nonLu && !dejaNonLus.has(x.numero) && !!avant.lu }));
+        const nomFiche = r.nom || d.nom || avant.nom || '';
+        if (r.erreur) await journal('erreur', { siren: d.siren, nom: nomFiche, detail: r.erreur });
+        else {
+          // Suivi : première vue, passage de non lu à lu
+          const sv = (suivi[d.siren] = suivi[d.siren] || {});
+          const maintenant = new Date().toISOString();
+          for (const x of demandes) {
+            const e = (sv[x.numero] = sv[x.numero] || {});
+            if (!e.vu) {
+              e.vu = maintenant;
+              if (x.nonLu && avant.lu) { nbNouveaux++; await journal('nouveau-non-lu', { siren: d.siren, nom: nomFiche, numero: x.numero, objet: x.objet, detail: `${x.service} · dernier message le ${x.dernierMessage}` }); }
+            } else if (x.nouveau) {
+              nbNouveaux++;
+              await journal('nouveau-non-lu', { siren: d.siren, nom: nomFiche, numero: x.numero, objet: x.objet, detail: `nouvelle réponse · dernier message le ${x.dernierMessage}` });
+            }
+            if (!x.nonLu && dejaNonLus.has(x.numero)) { e.lu = maintenant; await journal('devenu-lu', { siren: d.siren, nom: nomFiche, numero: x.numero, objet: x.objet }); }
+          }
+        }
         const fiche = {
           siren: d.siren,
           nom: r.nom || d.nom || avant.nom || '',
@@ -542,19 +671,24 @@
                 SCAN.courant = `${fiche.nom} · conversation ${x.numero}`;
                 onProgress();
                 try {
-                  await telechargerConversation(cadre, dest, fiche, x, inclureNonLus, (e) => { SCAN.courant = `${fiche.nom} · ${e}`; onProgress(); });
+                  const rt = await telechargerConversation(cadre, dest, fiche, x, inclureNonLus, (e) => { SCAN.courant = `${fiche.nom} · ${e}`; onProgress(); });
                   tel[x.numero] = x.dernierMessage;
-                  if (x.nonLu) { x.nonLu = false; x.nouveau = false; fiche.nonLus = demandes.filter((y) => y.nonLu).length; }
+                  const e = ((suivi[d.siren] = suivi[d.siren] || {})[x.numero] = (suivi[d.siren] || {})[x.numero] || {});
+                  e.enr = new Date().toISOString();
+                  if (x.nonLu) { x.nonLu = false; x.nouveau = false; e.lu = e.enr; fiche.nonLus = demandes.filter((y) => y.nonLu).length; }
+                  await journal('telechargement', { siren: d.siren, nom: fiche.nom, numero: x.numero, objet: x.objet, detail: `PDF${rt.nbPj ? ` + ${rt.nbPj} fichier(s)` : ''}${rt.erreursPj ? ` · ${rt.erreursPj} pièce(s) jointe(s) en erreur` : ''}` });
                   SCAN.telecharges++;
-                  await ATM.setValue(K_TELECHARGES, dejaTel);
+                  await set(K_TELECHARGES, dejaTel);
                 } catch (e) {
                   SCAN.erreursTel++;
                   fiche.erreurTel = e.message;
+                  await journal('erreur', { siren: d.siren, nom: fiche.nom, numero: x.numero, objet: x.objet, detail: 'téléchargement : ' + e.message });
                 }
               }
             } catch (e) {
               SCAN.erreursTel++;
               fiche.erreurTel = e.message;
+              await journal('erreur', { siren: d.siren, nom: fiche.nom, detail: 'téléchargement : ' + e.message });
             } finally {
               cadre && cadre.remove();
             }
@@ -563,7 +697,8 @@
         res.dossiers[d.siren] = fiche;
         if (r.nom && r.nom !== d.nom) d.nom = r.nom;
         SCAN.fait++;
-        await ATM.setValue(K_RESULTATS, res);
+        await set(K_RESULTATS, res);
+        await set(K_SUIVI, suivi);
         onProgress();
         await sleep(PAUSE_MS);
       }
@@ -579,8 +714,16 @@
       res.erreursTel = SCAN.erreursTel;
       res.sansDossierDest = !!opts.telechargerLus && !dest;
       res.interrompu = SCAN.stop ? 'Scan arrêté' : fatal ? fatal.message : null;
-      await ATM.setValue(K_RESULTATS, res);
-      await ATM.setValue(K_PORTEFEUILLE, portefeuille); // noms complétés
+      await set(K_RESULTATS, res);
+      await set(K_PORTEFEUILLE, portefeuille); // noms complétés
+      await set(K_SUIVI, suivi);
+      const vus0 = cibles.map((p) => res.dossiers[p.siren]).filter(Boolean);
+      await journal(typeScan, {
+        siren: cibles.length === 1 ? cibles[0].siren : '',
+        nom: cibles.length === 1 ? (res.dossiers[cibles[0].siren] || {}).nom || cibles[0].nom || '' : res.groupes && res.groupes.length ? 'Groupes : ' + res.groupes.join(', ') : selection ? `${cibles.length} dossier(s) sélectionné(s)` : 'Tout le portefeuille',
+        detail: `${SCAN.fait}/${cibles.length} dossier(s) · ${vus0.reduce((n, x) => n + (x.nonLus || 0), 0)} non lu(s) · ${nbNouveaux} nouveau(x) · ${SCAN.telecharges} enregistrée(s)${SCAN.erreursTel ? ` · ${SCAN.erreursTel} erreur(s)` : ''} · ${Math.round(res.duree / 1000)} s${res.interrompu ? ' · interrompu : ' + res.interrompu : ''}`,
+      });
+      planifierSauvegarde();
       SCAN.running = false;
       SCAN.courant = '';
       onProgress();
@@ -615,12 +758,18 @@
       // la demande est maintenant lue : mise à jour du tableau de bord et du suivi des téléchargements
       const tel = (await ATM.getValue(K_TELECHARGES, {})) || {};
       (tel[siren] = tel[siren] || {})[numero] = dem.dernierMessage;
-      await ATM.setValue(K_TELECHARGES, tel);
+      await set(K_TELECHARGES, tel);
+      const suivi = await lireSuivi();
+      const e = ((suivi[siren] = suivi[siren] || {})[numero] = suivi[siren][numero] || {});
+      e.enr = new Date().toISOString();
+      if (dem.nonLu || ((fiche.demandes || []).find((y) => y.numero === numero) || {}).nonLu) e.lu = e.enr;
+      await set(K_SUIVI, suivi);
+      await journal('telechargement', { siren, nom: fiche.nom, numero, objet: dem.objet, detail: `sur demande · PDF${r.nbPj ? ` + ${r.nbPj} fichier(s)` : ''}` });
       const x = (fiche.demandes || []).find((y) => y.numero === numero);
       if (x) { x.nonLu = false; x.nouveau = false; }
       fiche.nonLus = (fiche.demandes || []).filter((y) => y.nonLu).length;
       res.dossiers[siren] = fiche;
-      await ATM.setValue(K_RESULTATS, res);
+      await set(K_RESULTATS, res);
       return r;
     } finally {
       cadre.remove();
@@ -647,7 +796,7 @@
       }
     } else {
       const seulementNonLus = mode === 'nonlus';
-      lignes = [['Date du scan', 'Groupe', 'SIREN', 'Dossier', 'N° demande', 'Objet', 'Service', 'Canal', 'Statut', 'Date création', 'Dernier message le', 'Non lu', 'Nouveau depuis le scan précédent', 'Conversation enregistrée', 'Fichier PDF', 'Lien messagerie']];
+      lignes = [['Date du scan', 'Groupe', 'SIREN', 'Dossier', 'N° demande', 'Objet', 'Service', 'Canal', 'Statut', 'Date création', 'Dernier message le', 'Non lu', 'Nouveau depuis le scan précédent', 'Conversation enregistrée', 'Fichier PDF', 'Vue le', 'Lue le', 'Enregistrée le', 'Traitée', 'Traitée le', 'Commentaire', 'Lien messagerie']];
       for (const p of portefeuille) {
         const d = res.dossiers[p.siren];
         if (!d) continue;
@@ -655,11 +804,12 @@
         const lien = lienDossier(d, token);
         const idx = (UI.index[p.siren] || {});
         const dem = (d.demandes || []).filter((x) => !seulementNonLus || x.nonLu);
-        if (!dem.length && !seulementNonLus) lignes.push([fmt(d.lu), g, d.siren, d.nom, '', d.erreur ? 'ERREUR : ' + d.erreur : '(aucune demande)', '', '', '', '', '', '', '', '', '', lien]);
+        if (!dem.length && !seulementNonLus) lignes.push([fmt(d.lu), g, d.siren, d.nom, '', d.erreur ? 'ERREUR : ' + d.erreur : '(aucune demande)', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', lien]);
         for (const x of dem) {
           const f = idx[x.numero];
           const ok = (f && f.pdf) || (tel[p.siren] || {})[x.numero];
-          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', lien]);
+          const sv = ((UI.suivi || {})[p.siren] || {})[x.numero] || {};
+          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', fmt(sv.vu), fmt(sv.lu), fmt(sv.enr), sv.traite ? 'oui' : '', fmt(sv.traiteLe), sv.com || '', lien]);
         }
       }
     }
@@ -742,6 +892,25 @@
   #ami-root .pjs a{color:#000091;font-size:12px;font-weight:400;text-decoration:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #ami-root .pjs a:hover{text-decoration:underline}
   #ami-root .chips input[type=search]{min-width:380px}
+  #ami-root .suivi{font-size:11px;color:#666;font-weight:400;margin-top:3px;line-height:1.3}
+  #ami-root td.trt{min-width:170px;font-weight:400}
+  #ami-root td.trt label{white-space:nowrap;cursor:pointer}
+  #ami-root input.com{width:100%;margin-top:4px;padding:3px 6px;border:1px solid #ccc;border-radius:4px;font:12px inherit}
+  #ami-root table.dems tr.traite>td{background:#f3faf5}
+  #ami-param-ov{position:fixed;inset:0;background:rgba(0,0,30,.45);z-index:5;display:flex;align-items:flex-start;justify-content:center;padding:40px 20px;overflow:auto}
+  #ami-root .ami-modal{background:#fff;border-radius:10px;width:min(1100px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+  #ami-root .ami-mhead{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #eee}
+  #ami-root .ami-mhead h2{margin:0}
+  #ami-root .ami-tabs{display:flex;gap:4px;padding:10px 20px 0;border-bottom:1px solid #ddd;flex-wrap:wrap}
+  #ami-root .ami-tabs button{border:1px solid #ddd;border-bottom:0;border-radius:6px 6px 0 0;background:#f6f6f6;color:#333}
+  #ami-root .ami-tabs button.on{background:#000091;color:#fff;border-color:#000091}
+  #ami-root .ami-mbody{padding:16px 20px 20px;max-height:calc(100vh - 220px);overflow:auto}
+  #ami-root table.histo th{position:static;cursor:default}
+  #ami-root table.histo td{font-size:12px}
+  #ami-root tr.h-erreur td{color:#c9191e}
+  #ami-root tr.h-nouveau-non-lu td{font-weight:700}
+  #ami-root ul.versions>li{margin-bottom:10px}
+  #ami-root code{background:#f0f0f5;padding:1px 4px;border-radius:3px}
   #ami-fab{position:fixed;right:18px;bottom:96px;z-index:2147482000;background:#000091;color:#fff;border:0;border-radius:24px;padding:10px 16px;font:600 14px system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
   #ami-fab b{background:#c9191e;border-radius:10px;padding:0 7px;margin-left:6px}
   `;
@@ -753,7 +922,7 @@
     document.head.appendChild(st);
   }
 
-  const UI = { sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
+  const UI = { param: null, histoType: '', histoQ: '', sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
 
   // Fichiers déjà enregistrés dans le dossier de destination (relu à l'ouverture, après un scan ou un téléchargement)
   async function rafraichirIndex() {
@@ -810,6 +979,8 @@
     const res = await lireResultats();
     const opts = await lireOptions();
     const destH = await idbGet('dest');
+    const suivi = await lireSuivi();
+    UI.suivi = suivi;
     const destOk = destH ? (await destH.queryPermission({ mode: 'readwrite' })) === 'granted' : false;
     const groupes = [...new Set(portefeuille.map(groupeDe))].sort((a, b) => a.localeCompare(b, 'fr'));
     const choisis = new Set((opts.groupesScan || []).filter((g) => groupes.includes(g)));
@@ -866,11 +1037,15 @@
       const dl = x.nonLu
         ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|1" title="Ouvre la conversation (elle sera marquée comme lue) et l'enregistre en PDF avec ses pièces jointes">⬇ Télécharger</button>`
         : !aJour ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|0" title="Enregistre la conversation en PDF avec ses pièces jointes">⬇ ${f && f.pdf ? 'Mettre à jour' : 'Télécharger'}</button>` : '';
-      return `<tr class="${x.nonLu ? 'unread' : ''}">
-        <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}</td>
+      const sv = (suivi[d.siren] || {})[x.numero] || {};
+      const dates = [sv.vu && 'vue le ' + fmtJour(sv.vu), sv.lu && 'lue le ' + fmtJour(sv.lu), sv.enr && 'enregistrée le ' + fmtJour(sv.enr)].filter(Boolean);
+      return `<tr class="${x.nonLu ? 'unread' : ''} ${sv.traite ? 'traite' : ''}">
+        <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}${dates.length ? `<div class="suivi">${dates.map(esc).join('<br>')}</div>` : ''}</td>
         <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(nettoyerObjet(x.service || ''))}</td><td>${esc(x.statut)}</td>
         <td>${esc(x.dateCreation)}</td><td>${esc(x.dernierMessage)}</td>
-        <td class="fich">${fichiers}${dl}</td></tr>`;
+        <td class="fich">${fichiers}${dl}</td>
+        <td class="trt"><label title="Marquer la demande comme traitée"><input type="checkbox" data-traite="${esc(d.siren)}|${esc(x.numero)}" ${sv.traite ? 'checked' : ''}> traité</label>${sv.traite && sv.traiteLe ? `<div class="suivi">le ${esc(fmtJour(sv.traiteLe))}</div>` : ''}
+          <input class="com" data-com="${esc(d.siren)}|${esc(x.numero)}" value="${esc(sv.com || '')}" placeholder="Commentaire…"></td></tr>`;
     };
     const ligneDossier = (d) => {
       const ouvert = UI.ouverts.has(d.siren) || (q && d.parRecherche);
@@ -885,9 +1060,9 @@
         <td>${esc(d.c.dernier)}</td>
         <td class="num">${d.c.enregistres}${d.c.total ? `<span class="muted"> / ${d.c.total}</span>` : ''}${d.c.aTelecharger ? `<div><span class="pill warn" title="Conversations pas encore enregistrées ou modifiées depuis">${d.c.aTelecharger} à télécharger</span></div>` : ''}</td>
         <td class="muted" style="font-weight:400">${esc(fmt(d.lu))}</td>
-        <td style="white-space:nowrap">${token ? `<button class="sm" data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Messagerie ↗</button>` : ''}</td>
+        <td style="white-space:nowrap"><button class="sm" data-scan1="${esc(d.siren)}" ${SCAN.running ? 'disabled' : ''} title="Scanner cette société seulement${opts.telechargerLus ? ' (et enregistrer ses conversations lues nouvelles ou modifiées)' : ''}">🔄 Scanner</button> ${token ? `<button class="sm" data-open="${esc(lienDossier(d, token))}" title="Ouvre « Mes échanges » de ce dossier dans un nouvel onglet">Messagerie ↗</button>` : ''}</td>
       </tr>${ouvert && d.demVis.length ? `<tr class="sub"><td></td><td></td><td colspan="9">
-        <table class="dems"><thead><tr><th>État</th><th>N°</th><th>Objet</th><th>Service</th><th>Statut</th><th>Créée le</th><th>Dernier message</th><th>Fichiers</th></tr></thead>
+        <table class="dems"><thead><tr><th>État</th><th>N°</th><th>Objet</th><th>Service</th><th>Statut</th><th>Créée le</th><th>Dernier message</th><th>Fichiers</th><th>Suivi</th></tr></thead>
         <tbody>${d.demVis.map((x) => ligneDemande(d, x)).join('')}</tbody></table>
         ${q && d.parRecherche && d.demVis.length < (d.demandes || []).length ? `<div class="muted">${d.demVis.length} demande(s) sur ${(d.demandes || []).length} correspondent à la recherche.</div>` : ''}
       </td></tr>` : ''}`;
@@ -900,6 +1075,7 @@
     root.innerHTML = `
       <div class="ami-top"><h1>📬 Messagerie du portefeuille</h1>
         <span>${res.at ? 'Dernier scan : ' + esc(fmt(res.at)) : 'Jamais scanné'}</span>
+        <button id="ami-param">⚙ Paramétrage</button>
         <button id="ami-close">Fermer</button></div>
       <div class="ami-wrap">
         <div class="kpis" style="margin-bottom:16px">
@@ -917,9 +1093,6 @@
           <div class="row">
             <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${choisis.size} groupe(s) (${pfGroupes.length} société(s))` : `les ${portefeuille.length} sociétés`}`}</button>
             ${SCAN.running ? '<button id="ami-stop">Arrêter</button>' : ''}
-            <button id="ami-csv-syn">⬇ CSV par dossier</button>
-            <button id="ami-csv-nl">⬇ CSV des non lus</button>
-            <button id="ami-csv-all">⬇ CSV de toutes les demandes</button>
             <span class="muted" id="ami-status">${statut}</span>
           </div>
           ${SCAN.running ? `<div class="bar"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
@@ -941,36 +1114,11 @@
           <table class="main"><thead><tr><th class="ck"><input type="checkbox" id="ami-sel-tout" ${toutesVisSel ? 'checked' : ''} title="Sélectionner les dossiers affichés"></th><th></th>${th('groupe', 'Groupe')}${th('nom', 'Dossier')}${th('nonLus', 'Non lus', 'num')}${th('lus', 'Lus', 'num')}${th('total', 'Total', 'num')}${th('dernier', 'Dernier message')}${th('enr', 'Enregistrées', 'num')}<th>Scanné le</th><th></th></tr></thead><tbody>
           ${vis.map(ligneDossier).join('') || `<tr><td colspan="11" class="muted">${portefeuille.length ? 'Aucun dossier ne correspond.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
           </tbody></table>
-          ${destH && !destOk ? '<p class="err">Les fichiers déjà enregistrés ne sont pas affichés : l\'accès au dossier de destination est à réautoriser (carte ci-dessous).</p>' : ''}
-        </div>
-        <div class="ami-card">
-          <h2>Téléchargement des conversations</h2>
-          <div class="row">
-            <span>Dossier de destination : ${destH ? `<b>${esc(destH.name)}</b> ${destOk ? '<span class="ok">✔ autorisé</span>' : '<span class="err">accès à réautoriser (fait au prochain scan, ou bouton ci-contre)</span>'}` : '<span class="err">aucun</span>'}</span>
-            <button id="ami-dest">${destH ? 'Changer de dossier…' : 'Choisir le dossier…'}</button>
-            ${destH && !destOk ? '<button id="ami-dest-auth">Réautoriser</button>' : ''}
-          </div>
-          <label style="display:block;margin-top:8px"><input type="checkbox" id="ami-tel-lus" ${opts.telechargerLus ? 'checked' : ''}> Au scan, enregistrer les conversations déjà lues, nouvelles ou modifiées depuis le dernier enregistrement (PDF + pièces jointes + accusés de réception)</label>
-          <p class="muted" style="margin:8px 0 0">Un sous-dossier par société : un dossier existant dont le nom contient le SIREN, sinon « Nom - SIREN ». Fichiers : « AAAA-MM-JJ - n° - objet.pdf » (date de création de la demande : une conversation modifiée remplace son PDF) et « AAAA-MM-JJ - n° - PJ - nom du fichier ». Tout fichier dont le nom contient le n° de la demande est reconnu et peut être ouvert. Les conversations non lues ne sont jamais ouvertes automatiquement.</p>
-        </div>
-        <div class="ami-card">
-          <details ${portefeuille.length ? '' : 'open'}><summary>Portefeuille (${portefeuille.length} SIREN, ${groupes.length} groupe(s))</summary>
-            <p class="muted">Collez des SIREN, un par ligne, avec le groupe en 2e colonne si vous voulez (copie de 2 colonnes Excel, ou « 917799348;Groupe Dupont »). Fichier CSV/texte accepté. Une société n'appartient qu'à un groupe. Les noms sont lus sur impots.gouv au scan. La liste reste sur ce poste.</p>
-            <textarea id="ami-ajout" placeholder="917799348&#9;Groupe Dupont&#10;100479070&#9;Groupe Martin"></textarea>
-            <div class="row" style="margin:8px 0">
-              <button class="pri" id="ami-add">Ajouter / mettre à jour</button>
-              <button id="ami-replace">Remplacer toute la liste</button>
-              <button id="ami-file-btn" type="button">Importer un fichier…</button><input type="file" id="ami-file" accept=".csv,.txt,text/plain,text/csv" hidden>
-              <span class="muted" id="ami-msg"></span>
-            </div>
-            <datalist id="ami-groupes">${groupes.filter((g) => g !== SANS_GROUPE).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
-            <table><thead><tr><th>SIREN</th><th>Dossier</th><th>Groupe</th><th></th></tr></thead><tbody>
-              ${portefeuille.map((p) => `<tr><td>${esc(p.siren)}</td><td>${esc(p.nom || '')}</td><td><input class="grp" list="ami-groupes" data-grp="${esc(p.siren)}" value="${esc(p.groupe || '')}" placeholder="${SANS_GROUPE}"></td><td><button class="sm" data-del="${esc(p.siren)}">Retirer</button></td></tr>`).join('')}
-            </tbody></table>
-          </details>
+          ${!destH ? '<p class="err">Aucun dossier de téléchargement : choisissez-le dans ⚙ Paramétrage › Dossier.</p>' : !destOk ? '<p class="err">Les fichiers déjà enregistrés ne sont pas affichés : l\'accès au dossier de téléchargement est à réautoriser (⚙ Paramétrage › Dossier).</p>' : ''}
         </div>
         <p class="muted">Atelier Messagerie impôts · extension ${esc(ATM.extVersion || '')} · modules ${esc(ATM.build || '')}</p>
-      </div>`;
+      </div>
+      ${UI.param ? await fenetreParam({ portefeuille, groupes, res, opts, destH, destOk, pfGroupes }) : ''}`;
     root.scrollTop = scrollY;
 
     const $ = (s) => root.querySelector(s);
@@ -978,9 +1126,41 @@
     $('#ami-close').onclick = fermer;
     $('#ami-scan').onclick = demarrer;
     if ($('#ami-stop')) $('#ami-stop').onclick = () => { SCAN.stop = true; };
-    $('#ami-csv-syn').onclick = () => exporterCsv(res, pfGroupes, 'synthese');
-    $('#ami-csv-nl').onclick = () => exporterCsv(res, pfGroupes, 'nonlus');
-    $('#ami-csv-all').onclick = () => exporterCsv(res, pfGroupes, 'toutes');
+    $('#ami-param').onclick = () => { UI.param = UI.param || 'dest'; afficherTableau(); };
+    if (UI.param) brancherParam(root, { portefeuille, res, pfGroupes, message });
+    root.querySelectorAll('[data-scan1]').forEach((b) => (b.onclick = async () => {
+      if (SCAN.running) return;
+      UI.message = '';
+      let erreur = null;
+      try {
+        const r = await lancerScan(rafraichirBientot, { sirens: [b.dataset.scan1], type: 'scan-dossier' });
+        const f = r && r.dossiers[b.dataset.scan1];
+        if (r && !r.interrompu && f) UI.message = f.erreur ? `<span class="err">${esc(f.nom || f.siren)} : ${esc(f.erreur)}</span>` : `<span class="ok">${esc(f.nom || f.siren)} : ${f.nonLus || 0} non lu(s)${r.telecharges ? `, ${r.telecharges} conversation(s) enregistrée(s)` : ''}.</span>`;
+      } catch (e) { erreur = e.message; }
+      if (erreur) UI.message = `<span class="err">${esc(erreur)}</span>`;
+      await rafraichirIndex().catch(() => {});
+      afficherTableau();
+    }));
+    root.querySelectorAll('[data-traite]').forEach((cb) => (cb.onchange = async () => {
+      const [siren, numero] = cb.dataset.traite.split('|');
+      const sv = await lireSuivi();
+      const e = ((sv[siren] = sv[siren] || {})[numero] = sv[siren][numero] || {});
+      e.traite = cb.checked;
+      e.traiteLe = cb.checked ? new Date().toISOString() : null;
+      await set(K_SUIVI, sv);
+      const d = res.dossiers[siren] || {};
+      await journal('traite', { siren, nom: d.nom || '', numero, objet: ((d.demandes || []).find((x) => x.numero === numero) || {}).objet || '', detail: cb.checked ? 'marquée traitée' : 'marquée non traitée' });
+      afficherTableau();
+    }));
+    root.querySelectorAll('[data-com]').forEach((inp) => (inp.onchange = async () => {
+      const [siren, numero] = inp.dataset.com.split('|');
+      const sv = await lireSuivi();
+      const e = ((sv[siren] = sv[siren] || {})[numero] = sv[siren][numero] || {});
+      e.com = inp.value.trim();
+      await set(K_SUIVI, sv);
+      const d = res.dossiers[siren] || {};
+      await journal('traite', { siren, nom: d.nom || '', numero, objet: ((d.demandes || []).find((x) => x.numero === numero) || {}).objet || '', detail: 'commentaire : ' + (e.com || '(effacé)') });
+    }));
     let t;
     $('#ami-q').oninput = (e) => { clearTimeout(t); UI.q = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
     root.querySelectorAll('[data-vue]').forEach((r) => (r.onchange = () => { UI.vue = r.dataset.vue; afficherTableau(); }));
@@ -998,7 +1178,7 @@
       UI.message = '';
       let erreur = null;
       try {
-        const r = await lancerScan(rafraichirBientot, { sirens: [...UI.sel], inclureNonLus: inclure });
+        const r = await lancerScan(rafraichirBientot, { sirens: [...UI.sel], inclureNonLus: inclure, type: 'telechargement-selection' });
         if (r && !r.interrompu) UI.message = `<span class="ok">Sélection : ${r.telecharges || 0} conversation(s) enregistrée(s)${r.erreursTel ? `, <span class="err">${r.erreursTel} en erreur</span>` : ''}.</span>`;
       } catch (e) { erreur = e.message; }
       if (erreur) UI.message = `<span class="err">${esc(erreur)}</span>`;
@@ -1055,6 +1235,151 @@
       await rafraichirIndex();
       afficherTableau();
     }));
+  }
+
+
+  const fmtJour = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '');
+
+  // ---------------------------------------------------------------------------
+  // Fenêtre « Paramétrage » (par-dessus le tableau de bord)
+  // ---------------------------------------------------------------------------
+  const ONGLETS = [['dest', 'Dossier'], ['csv', 'Exports CSV'], ['pf', 'Portefeuille'], ['sauv', 'Sauvegarde'], ['histo', 'Historique'], ['versions', 'Versions']];
+  async function lireVersions() {
+    if (UI.versions) return UI.versions;
+    try {
+      const m = await fetch('https://atelier-messagerie-impots.chassard.org/manifest.json?' + Date.now(), { cache: 'no-store' }).then((r) => r.json());
+      UI.versions = m.versions && m.versions.length ? m.versions : null;
+    } catch { UI.versions = null; }
+    return UI.versions;
+  }
+  async function fenetreParam({ portefeuille, groupes, res, opts, destH, destOk, pfGroupes }) {
+    let corps = '';
+    if (UI.param === 'dest') {
+      corps = `<div>
+          <div class="row">
+            <span>Dossier de destination : ${destH ? `<b>${esc(destH.name)}</b> ${destOk ? '<span class="ok">✔ autorisé</span>' : '<span class="err">accès à réautoriser (fait au prochain scan, ou bouton ci-contre)</span>'}` : '<span class="err">aucun</span>'}</span>
+            <button id="ami-dest">${destH ? 'Changer de dossier…' : 'Choisir le dossier…'}</button>
+            ${destH && !destOk ? '<button id="ami-dest-auth">Réautoriser</button>' : ''}
+          </div>
+          <label style="display:block;margin-top:8px"><input type="checkbox" id="ami-tel-lus" ${opts.telechargerLus ? 'checked' : ''}> Au scan, enregistrer les conversations déjà lues, nouvelles ou modifiées depuis le dernier enregistrement (PDF + pièces jointes + accusés de réception)</label>
+          <p class="muted" style="margin:8px 0 0">Un sous-dossier par société : un dossier existant dont le nom contient le SIREN, sinon « Nom - SIREN ». Fichiers : « AAAA-MM-JJ - n° - objet.pdf » (date de création de la demande : une conversation modifiée remplace son PDF) et « AAAA-MM-JJ - n° - PJ - nom du fichier ». Tout fichier dont le nom contient le n° de la demande est reconnu et peut être ouvert. Les conversations non lues ne sont jamais ouvertes automatiquement.</p>
+        </div>`;
+    } else if (UI.param === 'csv') {
+      corps = `<p class="muted">Les exports tiennent compte des groupes cochés sur le tableau de bord : ${pfGroupes.length} société(s) sur ${portefeuille.length}.</p>
+        <div class="row">
+          <button id="ami-csv-syn">⬇ CSV par dossier</button>
+          <button id="ami-csv-nl">⬇ CSV des non lus</button>
+          <button id="ami-csv-all">⬇ CSV de toutes les demandes</button>
+          <button id="ami-csv-histo">⬇ CSV de l'historique</button>
+        </div>
+        <p class="muted">Par dossier : non lus, lus, total, dernier message, conversations enregistrées. Demandes : une ligne par demande avec son suivi (vue, lue, enregistrée, traitée, commentaire).</p>`;
+    } else if (UI.param === 'pf') {
+      corps = `<div>
+          <h3>Portefeuille (${portefeuille.length} SIREN, ${groupes.length} groupe(s))</h3>
+            <p class="muted">Collez des SIREN, un par ligne, avec le groupe en 2e colonne si vous voulez (copie de 2 colonnes Excel, ou « 917799348;Groupe Dupont »). Fichier CSV/texte accepté. Une société n'appartient qu'à un groupe. Les noms sont lus sur impots.gouv au scan. La liste reste sur ce poste.</p>
+            <textarea id="ami-ajout" placeholder="917799348&#9;Groupe Dupont&#10;100479070&#9;Groupe Martin"></textarea>
+            <div class="row" style="margin:8px 0">
+              <button class="pri" id="ami-add">Ajouter / mettre à jour</button>
+              <button id="ami-replace">Remplacer toute la liste</button>
+              <button id="ami-file-btn" type="button">Importer un fichier…</button><input type="file" id="ami-file" accept=".csv,.txt,text/plain,text/csv" hidden>
+              <span class="muted" id="ami-msg"></span>
+            </div>
+            <datalist id="ami-groupes">${groupes.filter((g) => g !== SANS_GROUPE).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
+            <table><thead><tr><th>SIREN</th><th>Dossier</th><th>Groupe</th><th></th></tr></thead><tbody>
+              ${portefeuille.map((p) => `<tr><td>${esc(p.siren)}</td><td>${esc(p.nom || '')}</td><td><input class="grp" list="ami-groupes" data-grp="${esc(p.siren)}" value="${esc(p.groupe || '')}" placeholder="${SANS_GROUPE}"></td><td><button class="sm" data-del="${esc(p.siren)}">Retirer</button></td></tr>`).join('')}
+            </tbody></table>
+          
+        </div>`;
+    } else if (UI.param === 'sauv') {
+      const der = await ATM.getValue(K_SAUVEGARDE, null);
+      corps = `<p>Les réglages (liste des SIREN et groupes, options, suivi des téléchargements et des demandes, historique) sont enregistrés automatiquement à chaque changement et à la fin de chaque scan dans le dossier de téléchargement :</p>
+        <ul><li><code>${esc(destH ? destH.name : '(dossier de téléchargement)')}\\${DOSSIER_ATELIER}\\${FICHIER_REGLAGES}</code></li>
+        <li><code>${DOSSIER_ATELIER}\\sauvegardes\\reglages-AAAA-MM-JJ.json</code> : une copie par jour</li>
+        <li><code>${DOSSIER_ATELIER}\\historique.csv</code> : journal de l'historique</li></ul>
+        <p>Dernière sauvegarde : <b>${der ? esc(fmt(der)) : 'aucune'}</b>${destH && !destOk ? ' · <span class="err">accès au dossier à réautoriser (onglet Dossier)</span>' : ''}</p>
+        <div class="row">
+          <button class="pri" id="ami-sauv">💾 Sauvegarder maintenant</button>
+          <button id="ami-rest-dossier">Restaurer depuis le dossier</button>
+          <button id="ami-rest-fichier">Restaurer depuis un fichier…</button><input type="file" id="ami-rest-file" accept=".json,application/json" hidden>
+        </div>
+        <p class="muted">Restaurer remplace la liste des SIREN, les options, le suivi et l'historique de ce poste par ceux de la sauvegarde.</p>`;
+    } else if (UI.param === 'histo') {
+      const h = ((await ATM.getValue(K_HISTO, [])) || []).slice().reverse();
+      const q = UI.histoQ.trim().toLowerCase();
+      const f = h.filter((e) => (!UI.histoType || e.type === UI.histoType) && (!q || ligneHisto(e).join(' ').toLowerCase().includes(q)));
+      corps = `<div class="row" style="margin-bottom:8px">
+          <select id="ami-h-type"><option value="">Tous les événements (${h.length})</option>${Object.entries(TYPES_HISTO).map(([k, l]) => `<option value="${k}" ${UI.histoType === k ? 'selected' : ''}>${esc(l)} (${h.filter((e) => e.type === k).length})</option>`).join('')}</select>
+          <input type="search" id="ami-h-q" placeholder="Rechercher : société, n°, objet…" value="${esc(UI.histoQ)}">
+          <button id="ami-csv-histo">⬇ Exporter en CSV</button>
+          <span class="muted">${f.length} événement(s)${f.length > 500 ? ' · 500 premiers affichés' : ''} · conservés 12 mois</span>
+        </div>
+        <table class="histo"><thead><tr>${COLS_HISTO.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>
+          ${f.slice(0, 500).map((e) => `<tr class="h-${esc(e.type)}">${ligneHisto(e).map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun événement.</td></tr>'}
+        </tbody></table>`;
+    } else if (UI.param === 'versions') {
+      const v = (await lireVersions()) || [{ version: VERSION, date: '', notes: ['Historique indisponible (publication injoignable).'] }];
+      corps = `<p>Version en service : <b>${esc(VERSION)}</b> · extension ${esc(ATM.extVersion || '')} · publication <code>${esc(ATM.build || '')}</code></p>
+        <ul class="versions">${v.map((x) => `<li><b>${esc(x.version)}</b> <span class="muted">${esc(x.date || '')}</span>${x.version === VERSION ? ' <span class="pill new">en service</span>' : ''}<ul>${(x.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul></li>`).join('')}</ul>`;
+    }
+    return `<div id="ami-param-ov"><div class="ami-modal">
+      <div class="ami-mhead"><h2>⚙ Paramétrage</h2><button id="ami-param-close">Fermer</button></div>
+      <div class="ami-tabs">${ONGLETS.map(([k, l]) => `<button data-tab="${k}" class="${UI.param === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="ami-mbody">${UI.message && !SCAN.running ? `<p class="msg">${UI.message}</p>` : ''}${corps}</div></div></div>`;
+  }
+
+  function exporterHistoCsv(h) {
+    const csv = '﻿' + [COLS_HISTO, ...h.map(ligneHisto)].map((l) => l.map(celluleCsv).join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `messagerie-impots-historique-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  function brancherParam(root, { portefeuille, res, pfGroupes, message }) {
+    const $ = (s) => root.querySelector(s);
+    const ov = $('#ami-param-ov');
+    $('#ami-param-close').onclick = () => { UI.param = null; afficherTableau(); };
+    ov.onclick = (e) => { if (e.target === ov) { UI.param = null; afficherTableau(); } };
+    root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { UI.param = b.dataset.tab; afficherTableau(); }));
+    const csvHisto = async () => {
+      const h = ((await ATM.getValue(K_HISTO, [])) || []).slice().reverse();
+      const q = UI.histoQ.trim().toLowerCase();
+      exporterHistoCsv(UI.param === 'histo' ? h.filter((e) => (!UI.histoType || e.type === UI.histoType) && (!q || ligneHisto(e).join(' ').toLowerCase().includes(q))) : h);
+    };
+    if ($('#ami-csv-histo')) $('#ami-csv-histo').onclick = csvHisto;
+    if ($('#ami-csv-syn')) {
+      $('#ami-csv-syn').onclick = () => exporterCsv(res, pfGroupes, 'synthese');
+      $('#ami-csv-nl').onclick = () => exporterCsv(res, pfGroupes, 'nonlus');
+      $('#ami-csv-all').onclick = () => exporterCsv(res, pfGroupes, 'toutes');
+    }
+    if ($('#ami-h-type')) {
+      $('#ami-h-type').onchange = (e) => { UI.histoType = e.target.value; afficherTableau(); };
+      let th;
+      $('#ami-h-q').oninput = (e) => { clearTimeout(th); UI.histoQ = e.target.value; th = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-h-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
+    }
+    if ($('#ami-sauv')) {
+      $('#ami-sauv').onclick = async () => {
+        try { const d = await sauvegarder(true); await journal('sauvegarde', { detail: 'manuelle' }); UI.message = `<span class="ok">Réglages sauvegardés (${esc(fmt(d))}).</span>`; } catch (e) { UI.message = `<span class="err">${esc(e.message)}</span>`; }
+        afficherTableau();
+      };
+      const restaurerTexte = async (texte, origine) => {
+        let s;
+        try { s = JSON.parse(texte); } catch { UI.message = '<span class="err">Fichier illisible (JSON attendu).</span>'; return afficherTableau(); }
+        const n = ((s.donnees || {})[K_PORTEFEUILLE] || []).length;
+        if (!confirm(`Restaurer la sauvegarde du ${fmt(s.date)} (${origine}) ?\n\n${n} SIREN, options, suivi et historique remplaceront ceux de ce poste.`)) return;
+        try { await restaurer(texte); UI.message = `<span class="ok">Sauvegarde du ${esc(fmt(s.date))} restaurée.</span>`; await rafraichirIndex().catch(() => {}); } catch (e) { UI.message = `<span class="err">${esc(e.message)}</span>`; }
+        afficherTableau();
+      };
+      $('#ami-rest-dossier').onclick = async () => {
+        try { await restaurerTexte(await lireSauvegardeDuDossier(), 'dossier _Atelier'); } catch (e) { UI.message = `<span class="err">Aucune sauvegarde lisible dans ${DOSSIER_ATELIER} : ${esc(e.message)}</span>`; afficherTableau(); }
+      };
+      $('#ami-rest-fichier').onclick = () => $('#ami-rest-file').click();
+      $('#ami-rest-file').onchange = async (e) => { const f = e.target.files[0]; if (f) restaurerTexte(await f.text(), f.name); };
+    }
+    if (!$('#ami-dest') && !$('#ami-add')) return;
+    if ($('#ami-dest')) {
     $('#ami-dest').onclick = async () => {
       try { const h = await choisirDossier(); UI.message = `<span class="ok">Dossier de destination : ${esc(h.name)}</span>`; } catch (e) { if (e.name !== 'AbortError') UI.message = `<span class="err">${esc(e.message)}</span>`; }
       await rafraichirIndex();
@@ -1062,7 +1387,8 @@
     };
     if ($('#ami-dest-auth')) $('#ami-dest-auth').onclick = async () => { await dossierDest(true); await rafraichirIndex(); afficherTableau(); };
     $('#ami-tel-lus').onchange = async (e) => { await ecrireOptions({ telechargerLus: e.target.checked }); afficherTableau(); };
-
+    }
+    if ($('#ami-add')) {
     const enregistrer = async (entrees, remplacer) => {
       const actuel = remplacer ? [] : await lirePortefeuille();
       const parSiren = new Map(actuel.map((p) => [p.siren, p]));
@@ -1072,10 +1398,9 @@
         if (p) { if (groupe !== null && groupe !== (p.groupe || '')) { p.groupe = groupe; maj++; } }
         else { parSiren.set(siren, { siren, nom: (res.dossiers[siren] || {}).nom || '', groupe: groupe || '' }); ajoutes++; }
       }
-      await ATM.setValue(K_PORTEFEUILLE, [...parSiren.values()]);
+      await set(K_PORTEFEUILLE, [...parSiren.values()]);
       UI.message = '';
       await afficherTableau();
-      root.querySelector('details').open = true;
       root.querySelector('#ami-msg').textContent = `${ajoutes} SIREN ajouté(s), ${maj} groupe(s) mis à jour.`;
     };
     const depuisTexte = (texte, remplacer) => {
@@ -1091,16 +1416,15 @@
     root.querySelectorAll('[data-grp]').forEach((inp) => (inp.onchange = async () => {
       const liste = await lirePortefeuille();
       const p = liste.find((x) => x.siren === inp.dataset.grp);
-      if (p) { p.groupe = inp.value.trim(); await ATM.setValue(K_PORTEFEUILLE, liste); }
+      if (p) { p.groupe = inp.value.trim(); await set(K_PORTEFEUILLE, liste); }
       await afficherTableau();
-      root.querySelector('details').open = true;
     }));
     root.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
       const liste = (await lirePortefeuille()).filter((p) => p.siren !== b.dataset.del);
-      await ATM.setValue(K_PORTEFEUILLE, liste);
+      await set(K_PORTEFEUILLE, liste);
       await afficherTableau();
-      root.querySelector('details').open = true;
     }));
+    }
   }
 
   let rendu = null;
