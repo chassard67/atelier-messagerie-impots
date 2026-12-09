@@ -8,11 +8,15 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.6.0",
+    "version": "1.6.1",
     "date": "2026-12-09",
     "notes": [
-      "Panneau de filtres à gauche : recherche, groupes, état (non lus, nouveaux, lus, enregistrées, non téléchargés, non traités, en erreur), statut des demandes et date du dernier message, avec le nombre de dossiers en face ; bouton Scanner dans le panneau.",
-      "Les vignettes du haut sont cliquables et activent le filtre correspondant ; rappel des filtres actifs au-dessus du tableau, chacun retirable, et « tout effacer »."
+      "Un seul ascenseur vertical ; le panneau de filtres se replie avec une flèche (choix mémorisé).",
+      "Bouton « Scanner les x sociétés » placé juste sous les groupes.",
+      "« Demande traitée » et « Terminé » regroupés sous « Terminé ».",
+      "Mention « Résultat du … » sous le SIREN retirée (la colonne Scanné le donne déjà la date).",
+      "Message « session expirée, reconnectez-vous » quand la session impots.gouv.fr n'est plus active.",
+      "Bouton Messagerie placé dans l'en-tête impots.gouv.fr, à gauche de « Gérer mon espace »."
     ]
   },
   "defaultMatches": [
@@ -96,6 +100,18 @@
   ],
   "connect": [],
   "versions": [
+    {
+      "version": "1.6.1",
+      "date": "2026-12-09",
+      "notes": [
+        "Un seul ascenseur vertical ; le panneau de filtres se replie avec une flèche (choix mémorisé).",
+        "Bouton « Scanner les x sociétés » placé juste sous les groupes.",
+        "« Demande traitée » et « Terminé » regroupés sous « Terminé ».",
+        "Mention « Résultat du … » sous le SIREN retirée (la colonne Scanné le donne déjà la date).",
+        "Message « session expirée, reconnectez-vous » quand la session impots.gouv.fr n'est plus active.",
+        "Bouton Messagerie placé dans l'en-tête impots.gouv.fr, à gauche de « Gérer mon espace »."
+      ]
+    },
     {
       "version": "1.6.0",
       "date": "2026-12-09",

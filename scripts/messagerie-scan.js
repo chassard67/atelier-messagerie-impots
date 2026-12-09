@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.6.0
+// @version      1.6.1
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,9 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.6.1 (2026-12-09) : un seul ascenseur ; panneau de filtres repliable ; Scanner sous les groupes ; « Demande traitée »
+//                        fusionné avec « Terminé » ; mention « Résultat du… » retirée ; alerte de session expirée ;
+//                        bouton « Messagerie du portefeuille » dans l'en-tête du site (à gauche de « Gérer mon espace »).
 //   1.6.0 (2026-12-09) : panneau de filtres à gauche (recherche, groupes, état, statut, dernier message, avec compteurs),
 //                        vignettes cliquables qui filtrent, rappel des filtres actifs.
 //   1.5.2 (2026-12-09) : vue « En attente de traitement » ; texte d'explication retiré ; fenêtre Paramétrage pleine hauteur.
@@ -60,7 +63,7 @@
   const K_HISTO = 'ami-historique';
   const K_SUIVI = 'ami-suivi';
   const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
-  const VERSION = '1.6.0';
+  const VERSION = '1.6.1';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -813,7 +816,7 @@
           const f = idx[x.numero];
           const ok = (f && f.pdf) || (tel[p.siren] || {})[x.numero];
           const sv = ((UI.suivi || {})[p.siren] || {})[x.numero] || {};
-          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', fmt(sv.vu), fmt(sv.lu), fmt(sv.enr), traiteDe(sv, x) ? 'oui' : '', fmt(sv.traiteLe), sv.com || '', lien]);
+          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, statutDe(x), x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', fmt(sv.vu), fmt(sv.lu), fmt(sv.enr), traiteDe(sv, x) ? 'oui' : '', fmt(sv.traiteLe), sv.com || '', lien]);
         }
       }
     }
@@ -917,7 +920,12 @@
   #ami-root code{background:#f0f0f5;padding:1px 4px;border-radius:3px}
   #ami-root .ami-wrap{max-width:1600px}
   #ami-root .ami-flex{display:flex;gap:14px;align-items:flex-start}
-  #ami-root .ami-side{width:250px;flex:none;background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto}
+  #ami-root .ami-side{width:250px;flex:none;background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px}
+  #ami-root .ami-side.ferme{width:34px;padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:10px}
+  #ami-root .ami-side .vert{writing-mode:vertical-rl;transform:rotate(180deg);color:#000091;font-weight:600}
+  #ami-root .side-head{display:flex;gap:6px}
+  #ami-root #ami-side-tog{padding:2px 7px;flex:none}
+  #ami-root .alerte-session{background:#ffe9e6;border:1px solid #c9191e;color:#c9191e;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-weight:600;display:flex;gap:12px;align-items:center;justify-content:space-between}
   #ami-root .ami-side input[type=search]{width:100%;min-width:0}
   #ami-root .ami-side h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#666}
   #ami-root .ami-side label{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;cursor:pointer}
@@ -927,7 +935,7 @@
   #ami-root .ami-side .seg button:first-child{border-radius:4px 0 0 4px}
   #ami-root .ami-side .seg button:last-child{border-radius:0 4px 4px 0}
   #ami-root .ami-side .seg button.on{background:#000091;color:#fff}
-  #ami-root .side-scan{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+  #ami-root .side-scan{margin-top:10px;display:flex;flex-direction:column;gap:6px}
   #ami-root .side-scan .pri{width:100%}
   #ami-root .small{font-size:12px}
   #ami-root .ami-main{flex:1;min-width:0}
@@ -940,6 +948,9 @@
   #ami-root .actifs .fa{background:#eef0ff;border:1px solid #c9c9f5;border-radius:12px;padding:1px 8px;cursor:pointer;font-size:12px}
   #ami-root .actifs .fa:hover{background:#dfe2ff}
   #ami-fab{position:fixed;right:18px;bottom:96px;z-index:2147482000;background:#000091;color:#fff;border:0;border-radius:24px;padding:10px 16px;font:600 14px system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
+  #ami-head-li{display:flex;align-items:center}
+  #ami-head-btn{font-weight:700}
+  #ami-head-btn .ami-nb{background:#c9191e;color:#fff;border-radius:10px;padding:0 7px;margin-left:6px;font-size:.85em}
   #ami-fab b{background:#c9191e;border-radius:10px;padding:0 7px;margin-left:6px}
   `;
   function styles() {
@@ -950,7 +961,7 @@
     document.head.appendChild(st);
   }
 
-  const UI = { f: { etats: new Set(), statuts: new Set(), dernier: '' }, param: null, histoType: '', histoQ: '', sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
+  const UI = { sideFerme: (() => { try { return !!localStorage.getItem('ami-side-ferme'); } catch { return false; } })(), session: null, f: { etats: new Set(), statuts: new Set(), dernier: '' }, param: null, histoType: '', histoQ: '', sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
 
   // Fichiers déjà enregistrés dans le dossier de destination (relu à l'ouverture, après un scan ou un téléchargement)
   async function rafraichirIndex() {
@@ -1046,7 +1057,7 @@
     const DERNIER = [['', 'Tous'], ['7', '7 j'], ['30', '30 j'], ['365', '1 an']];
     const etatsDem = [...UI.f.etats].filter((e) => CRIT_DEM[e]);
     const filtreDem = (d, x) =>
-      (!etatsDem.length || etatsDem.some((e) => CRIT_DEM[e](d, x))) && (!UI.f.statuts.size || UI.f.statuts.has(x.statut || '(sans statut)'));
+      (!etatsDem.length || etatsDem.some((e) => CRIT_DEM[e](d, x))) && (!UI.f.statuts.size || UI.f.statuts.has(statutDe(x)));
     const okDernier = (d) => { if (!UI.f.dernier) return true; const k = cleDate(d.c.dernier); if (!k) return false; return Date.now() - Date.parse(k) <= Number(UI.f.dernier) * 86400000; };
         const demFiltrees = (d) => (d.demandes || []).filter((x) => filtreDem(d, x));
     const avecDem = !!(etatsDem.length || UI.f.statuts.size);
@@ -1059,7 +1070,7 @@
     // compteurs du panneau : nombre de dossiers (groupes cochés) concernés par chaque case prise seule
     const nbEtat = (e) => (e === 'erreurs' ? lignes.filter(enErreur).length : lignes.filter((d) => (d.demandes || []).some((x) => CRIT_DEM[e](d, x))).length);
     const statutsTous = {};
-    for (const d of lignes) for (const x of d.demandes || []) { const k = x.statut || '(sans statut)'; (statutsTous[k] = statutsTous[k] || new Set()).add(d.siren); }
+    for (const d of lignes) for (const x of d.demandes || []) { const k = statutDe(x); (statutsTous[k] = statutsTous[k] || new Set()).add(d.siren); }
     const listeStatuts = Object.entries(statutsTous).map(([k, v]) => [k, v.size]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
     const nbDemandes = (crit) => lignes.reduce((n, d) => n + (d.demandes || []).filter((x) => crit(d, x)).length, 0);
     const enAttente = (x) => /attente/i.test(String(x.statut || ''));
@@ -1114,10 +1125,10 @@
       const auto = trt && typeof sv.traite !== 'boolean';
       return `<tr class="${x.nonLu ? 'unread' : ''} ${trt ? 'traite' : ''}">
         <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}${dates.length ? `<div class="suivi">${dates.map(esc).join('<br>')}</div>` : ''}</td>
-        <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(nettoyerObjet(x.service || ''))}</td><td>${esc(x.statut)}</td>
+        <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(nettoyerObjet(x.service || ''))}</td><td>${esc(statutDe(x))}</td>
         <td>${esc(x.dateCreation)}</td><td>${esc(x.dernierMessage)}</td>
         <td class="fich">${fichiers}${dl}</td>
-        <td class="trt"><label title="Marquer la demande comme traitée"><input type="checkbox" data-traite="${esc(d.siren)}|${esc(x.numero)}" ${trt ? 'checked' : ''}> traité</label>${auto ? `<div class="suivi">d'office : statut « ${esc(x.statut)} »</div>` : trt && sv.traiteLe ? `<div class="suivi">le ${esc(fmtJour(sv.traiteLe))}</div>` : ''}
+        <td class="trt"><label title="Marquer la demande comme traitée"><input type="checkbox" data-traite="${esc(d.siren)}|${esc(x.numero)}" ${trt ? 'checked' : ''}> traité</label>${auto ? `<div class="suivi">d'office : statut « ${esc(statutDe(x))} »</div>` : trt && sv.traiteLe ? `<div class="suivi">le ${esc(fmtJour(sv.traiteLe))}</div>` : ''}
           <input class="com" data-com="${esc(d.siren)}|${esc(x.numero)}" value="${esc(sv.com || '')}" placeholder="Commentaire…"></td></tr>`;
     };
     const ligneDossier = (d) => {
@@ -1127,7 +1138,7 @@
         <td class="car">${(d.demandes || []).length ? (ouvert ? '▾' : '▸') : ''}</td>
         <td>${d.groupe ? `<span class="pill grp">${esc(d.groupe)}</span>` : ''}</td>
         <td>${esc(d.nom || '(nom lu au prochain scan)')}<div class="muted" style="font-weight:400">${esc(d.siren)}</div>
-          ${d.erreur ? `<div class="err">⚠ ${esc(d.erreur)}</div>` : ''}${d.erreurTel ? `<div class="err">⚠ Téléchargement : ${esc(d.erreurTel)}</div>` : ''}${d.jamais ? '<div class="muted">Pas encore scanné</div>' : ''}${d.partiel ? `<div><span class="pill warn">${(d.demandes || []).length} demandes lues sur ${d.total}</span></div>` : ''}${d.ancien ? `<div class="muted" style="font-weight:400">Résultat du ${esc(fmt(d.lu))}</div>` : ''}</td>
+          ${d.erreur ? `<div class="err">⚠ ${esc(d.erreur)}</div>` : ''}${d.erreurTel ? `<div class="err">⚠ Téléchargement : ${esc(d.erreurTel)}</div>` : ''}${d.jamais ? '<div class="muted">Pas encore scanné</div>' : ''}${d.partiel ? `<div><span class="pill warn">${(d.demandes || []).length} demandes lues sur ${d.total}</span></div>` : ''}</td>
         <td class="num">${d.c.nonLus ? `<span class="pill red">${d.c.nonLus}</span>` : '<span class="pill">0</span>'}</td>
         <td class="num">${d.c.lus}</td><td class="num">${d.c.total}</td>
         <td>${esc(d.c.dernier)}</td>
@@ -1167,24 +1178,25 @@
           }).join('')}
         </div>
         <div class="ami-flex">
-        <aside class="ami-side">
-          <input type="search" id="ami-q" placeholder="🔎 Société, SIREN, objet, n°…" value="${esc(UI.q)}">
+        ${UI.sideFerme ? `<aside class="ami-side ferme"><button id="ami-side-tog" title="Afficher les filtres">▶</button><span class="vert">Filtres${actifs.length ? ' (' + actifs.length + ')' : ''}</span></aside>` : `<aside class="ami-side">
+          <div class="side-head"><input type="search" id="ami-q" placeholder="🔎 Société, SIREN, objet, n°…" value="${esc(UI.q)}"><button id="ami-side-tog" title="Réduire les filtres">◀</button></div>
           <h4>Groupes</h4>
           ${groupes.map((g) => `<label><span><input type="checkbox" data-grp-sel="${esc(g)}" ${choisis.has(g) ? 'checked' : ''}> ${esc(g)}</span><i>${parGroupe(g)}</i></label>`).join('')}
+          <div class="side-scan">
+            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${pfGroupes.length} société(s)` : `les ${portefeuille.length} sociétés`}`}</button>
+            ${SCAN.running ? '<button id="ami-stop">Arrêter</button>' : ''}
+          </div>
           <h4>État</h4>
           ${ETATS.map(([k, l]) => `<label><span><input type="checkbox" data-etat="${k}" ${UI.f.etats.has(k) ? 'checked' : ''}> ${l}</span><i>${nbEtat(k)}</i></label>`).join('')}
           <h4>Statut des demandes</h4>
           ${listeStatuts.map(([k, n]) => `<label><span><input type="checkbox" data-statut="${esc(k)}" ${UI.f.statuts.has(k) ? 'checked' : ''}> ${esc(k)}</span><i>${n}</i></label>`).join('') || '<div class="muted">Aucune demande relevée.</div>'}
           <h4>Dernier message</h4>
           <div class="seg">${DERNIER.map(([v, l]) => `<button class="${UI.f.dernier === v ? 'on' : ''}" data-dernier="${v}">${l}</button>`).join('')}</div>
-          <div class="side-scan">
-            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${pfGroupes.length} société(s)` : `les ${portefeuille.length} sociétés`}`}</button>
-            ${SCAN.running ? '<button id="ami-stop">Arrêter</button>' : ''}
-            <div class="muted small">${choisis.size ? 'Groupes cochés : ' + [...choisis].map(esc).join(', ') : 'Tous les groupes'}</div>
-          </div>
-        </aside>
+        </aside>`}
         <div class="ami-card ami-main">
+          ${UI.session === 'expiree' ? `<div class="alerte-session">⚠ Votre session impots.gouv.fr a expiré : reconnectez-vous à votre espace professionnel, puis rouvrez la messagerie du portefeuille. <button class="pri" id="ami-reco">Se reconnecter</button></div>` : ''}
           <div class="row" style="margin-bottom:8px">
+            ${UI.sideFerme ? `<button class="pri sm" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${pfGroupes.length} société(s)` : `les ${portefeuille.length} sociétés`}`}</button>${SCAN.running ? '<button class="sm" id="ami-stop">Arrêter</button>' : ''}` : ''}
             <span class="muted" id="ami-status">${statut}</span>
           </div>
           ${SCAN.running ? `<div class="bar" style="margin-bottom:8px"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
@@ -1214,8 +1226,9 @@
     const $ = (s) => root.querySelector(s);
     const message = (m) => { UI.message = m; const st = $('#ami-status'); if (st) st.innerHTML = m; };
     $('#ami-close').onclick = fermer;
-    $('#ami-scan').onclick = demarrer;
+    if ($('#ami-scan')) $('#ami-scan').onclick = demarrer;
     if ($('#ami-stop')) $('#ami-stop').onclick = () => { SCAN.stop = true; };
+    if ($('#ami-reco')) $('#ami-reco').onclick = () => { location.href = BASE + '/mire/accueil.do'; };
     $('#ami-param').onclick = () => { UI.param = UI.param || 'dest'; afficherTableau(); };
     if (UI.param) brancherParam(root, { portefeuille, res, pfGroupes, message });
     root.querySelectorAll('[data-scan1]').forEach((b) => (b.onclick = async () => {
@@ -1251,8 +1264,9 @@
       const d = res.dossiers[siren] || {};
       await journal('traite', { siren, nom: d.nom || '', numero, objet: ((d.demandes || []).find((x) => x.numero === numero) || {}).objet || '', detail: 'commentaire : ' + (e.com || '(effacé)') });
     }));
+    $('#ami-side-tog').onclick = () => { UI.sideFerme = !UI.sideFerme; try { localStorage.setItem('ami-side-ferme', UI.sideFerme ? '1' : ''); } catch {} afficherTableau(); };
     let t;
-    $('#ami-q').oninput = (e) => { clearTimeout(t); UI.q = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
+    if ($('#ami-q')) $('#ami-q').oninput = (e) => { clearTimeout(t); UI.q = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
     const basculer = (set, v) => { if (set.has(v)) set.delete(v); else set.add(v); };
     root.querySelectorAll('[data-etat]').forEach((cb) => (cb.onchange = () => { basculer(UI.f.etats, cb.dataset.etat); afficherTableau(); }));
     root.querySelectorAll('[data-statut]').forEach((cb) => (cb.onchange = () => { basculer(UI.f.statuts, cb.dataset.statut); afficherTableau(); }));
@@ -1359,6 +1373,7 @@
   // Statut de clôture côté impots.gouv (« Terminé », « Demande traitée ») : « traité » coché par défaut,
   // tant que l'utilisateur n'a pas lui-même coché ou décoché la case.
   const estTermine = (statut) => { const t = String(statut || ''); return !/attente/i.test(t) && /termin|demande trait[ée]e/i.test(t); };
+  const statutDe = (x) => (estTermine(x.statut) ? 'Terminé' : x.statut || '(sans statut)');
   const traiteDe = (sv, x) => (typeof sv.traite === 'boolean' ? sv.traite : estTermine(x.statut));
   const fmtJour = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '');
 
@@ -1556,6 +1571,7 @@
   }
   async function demarrer() {
     UI.message = '';
+    if ((await verifierSession()) === 'expiree') return afficherTableau();
     let erreur = null;
     try {
       await lancerScan(rafraichirBientot);
@@ -1564,40 +1580,91 @@
     }
     await rafraichirIndex().catch(() => {});
     if (erreur) UI.message = `<span class="err">${esc(erreur)}</span>`;
+    const r = await lireResultats();
+    if (/session expirée|reconnectez/i.test(String(erreur || '') + ' ' + String(r.interrompu || ''))) UI.session = 'expiree';
     await afficherTableau();
   }
   function fermer() {
     if (SCAN.running && !confirm('Un scan est en cours. Le fermer l’arrête. Continuer ?')) return;
     SCAN.stop = true;
     document.getElementById('ami-root')?.remove();
+    clearInterval(tSession);
     document.documentElement.style.overflow = '';
     history.replaceState(null, '', location.pathname + location.search);
     bouton();
   }
 
+  // Session impots.gouv : expirée si « Mes services » redirige vers la connexion ou n'a plus de jeton
+  async function verifierSession() {
+    try {
+      const r = await fetch(BASE + '/mire/accueil.do', { credentials: 'include', redirect: 'manual' });
+      if (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403) UI.session = 'expiree';
+      else { const h = await r.text(); UI.session = estConnexion(h) || !/injectTokens\(\s*"token"/.test(h) ? 'expiree' : 'ok'; }
+    } catch { /* réseau : on ne conclut pas */ }
+    return UI.session;
+  }
+  let tSession = null;
+  async function ouvrir() {
+    document.getElementById('ami-fab')?.remove();
+    await verifierSession();
+    await rafraichirIndex().catch(() => {});
+    await afficherTableau();
+    clearInterval(tSession);
+    tSession = setInterval(async () => {
+      if (!document.getElementById('ami-root')) return clearInterval(tSession);
+      if (SCAN.running) return;
+      const avant = UI.session;
+      if ((await verifierSession()) !== avant) rafraichirBientot();
+    }, 120000);
+  }
+
+  // Bouton d'accès : dans l'en-tête du site, à gauche de « Gérer mon espace » ; sinon bouton flottant
   async function bouton() {
     styles();
+    const res = await lireResultats();
+    const n = Object.values(res.dossiers || {}).reduce((s, d) => s + (d.nonLus || 0), 0);
+    const titre = res.at ? 'Dernier scan : ' + fmt(res.at) : 'Jamais scanné';
+    const contenu = '📬 Messagerie du portefeuille' + (n ? `<b class="ami-nb">${n}</b>` : '');
+    const clic = () => { history.replaceState(null, '', HASH); ouvrir(); };
+    const gerer = [...document.querySelectorAll('header a, header button')].find((e) => /Gérer mon espace/.test(e.textContent));
+    const li = gerer && gerer.closest('li');
+    if (li) {
+      document.getElementById('ami-fab')?.remove();
+      let h = document.getElementById('ami-head-btn');
+      if (!h) {
+        const nli = document.createElement('li');
+        nli.id = 'ami-head-li';
+        h = document.createElement('button');
+        h.id = 'ami-head-btn';
+        h.type = 'button';
+        h.className = 'fr-btn';
+        nli.appendChild(h);
+        li.parentNode.insertBefore(nli, li);
+      }
+      h.onclick = clic;
+      h.innerHTML = contenu;
+      h.title = titre;
+      return;
+    }
     let b = document.getElementById('ami-fab');
     if (!b) {
       b = document.createElement('button');
       b.id = 'ami-fab';
-      b.onclick = () => { history.replaceState(null, '', HASH); b.remove(); rafraichirIndex().catch(() => {}).then(afficherTableau); };
       document.body.appendChild(b);
     }
-    const res = await lireResultats();
-    const n = Object.values(res.dossiers || {}).reduce((s, d) => s + (d.nonLus || 0), 0);
+    b.onclick = () => { b.remove(); clic(); };
     b.innerHTML = '📬 Messagerie du portefeuille' + (n ? `<b>${n}</b>` : '');
-    b.title = res.at ? 'Dernier scan : ' + fmt(res.at) : 'Jamais scanné';
+    b.title = titre;
   }
 
   function route() {
     if (location.hash === HASH_SCAN) {
       history.replaceState(null, '', HASH);
-      document.getElementById('ami-fab')?.remove();
-      rafraichirIndex().catch(() => {}).then(afficherTableau).then(demarrer);
+      bouton();
+      ouvrir().then(demarrer);
     } else if (location.hash === HASH) {
-      document.getElementById('ami-fab')?.remove();
-      rafraichirIndex().catch(() => {}).then(afficherTableau);
+      bouton();
+      ouvrir();
     } else if (!document.getElementById('ami-root')) {
       bouton();
     }
