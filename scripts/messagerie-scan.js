@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.5.2
+// @version      1.6.0
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,8 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.6.0 (2026-12-09) : panneau de filtres à gauche (recherche, groupes, état, statut, dernier message, avec compteurs),
+//                        vignettes cliquables qui filtrent, rappel des filtres actifs.
 //   1.5.2 (2026-12-09) : vue « En attente de traitement » ; texte d'explication retiré ; fenêtre Paramétrage pleine hauteur.
 //   1.5.1 (2026-12-09) : « traité » coché d'office quand le statut est « Terminé » ou « Demande traitée » (modifiable).
 //   1.5.0 (2026-12-09) : bouton « Scanner » par société ; fenêtre ⚙ Paramétrage (dossier, CSV, portefeuille, sauvegarde,
@@ -58,7 +60,7 @@
   const K_HISTO = 'ami-historique';
   const K_SUIVI = 'ami-suivi';
   const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
-  const VERSION = '1.5.2';
+  const VERSION = '1.6.0';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -913,6 +915,30 @@
   #ami-root tr.h-nouveau-non-lu td{font-weight:700}
   #ami-root ul.versions>li{margin-bottom:10px}
   #ami-root code{background:#f0f0f5;padding:1px 4px;border-radius:3px}
+  #ami-root .ami-wrap{max-width:1600px}
+  #ami-root .ami-flex{display:flex;gap:14px;align-items:flex-start}
+  #ami-root .ami-side{width:250px;flex:none;background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto}
+  #ami-root .ami-side input[type=search]{width:100%;min-width:0}
+  #ami-root .ami-side h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#666}
+  #ami-root .ami-side label{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;cursor:pointer}
+  #ami-root .ami-side label i{color:#888;font-style:normal;font-size:12px}
+  #ami-root .ami-side .seg{display:flex}
+  #ami-root .ami-side .seg button{flex:1;border-radius:0;padding:3px 0;font-size:12px}
+  #ami-root .ami-side .seg button:first-child{border-radius:4px 0 0 4px}
+  #ami-root .ami-side .seg button:last-child{border-radius:0 4px 4px 0}
+  #ami-root .ami-side .seg button.on{background:#000091;color:#fff}
+  #ami-root .side-scan{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+  #ami-root .side-scan .pri{width:100%}
+  #ami-root .small{font-size:12px}
+  #ami-root .ami-main{flex:1;min-width:0}
+  #ami-root .kpi{cursor:pointer;position:relative;min-width:120px;padding:10px 12px}
+  #ami-root .kpi b{font-size:22px}
+  #ami-root .kpi:hover{border-color:#000091}
+  #ami-root .kpi.on{border:2px solid #000091;background:#eef0ff}
+  #ami-root .kpi.on:after{content:"✓ filtre";position:absolute;top:6px;right:8px;font-size:10px;color:#000091;font-weight:700}
+  #ami-root .kpi.warn b{color:#c45200}
+  #ami-root .actifs .fa{background:#eef0ff;border:1px solid #c9c9f5;border-radius:12px;padding:1px 8px;cursor:pointer;font-size:12px}
+  #ami-root .actifs .fa:hover{background:#dfe2ff}
   #ami-fab{position:fixed;right:18px;bottom:96px;z-index:2147482000;background:#000091;color:#fff;border:0;border-radius:24px;padding:10px 16px;font:600 14px system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
   #ami-fab b{background:#c9191e;border-radius:10px;padding:0 7px;margin-left:6px}
   `;
@@ -924,7 +950,7 @@
     document.head.appendChild(st);
   }
 
-  const UI = { param: null, histoType: '', histoQ: '', sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
+  const UI = { f: { etats: new Set(), statuts: new Set(), dernier: '' }, param: null, histoType: '', histoQ: '', sel: new Set(), inclureNonLus: false, q: '', vue: 'tous', tri: 'nonLus', ouverts: new Set(), message: '', index: {}, handles: {}, tel: {} };
 
   // Fichiers déjà enregistrés dans le dossier de destination (relu à l'ouverture, après un scan ou un téléchargement)
   async function rafraichirIndex() {
@@ -1001,20 +1027,60 @@
     const enErreur = (d) => !!(d.erreur || d.erreurTel);
     const nbErreurs = lignes.filter(enErreur).length;
 
-    // Recherche plein texte : sur le dossier (nom, SIREN) ou sur ses demandes (objet, n°, service, statut, canal)
+    // Filtres (panneau de gauche) : OU à l'intérieur d'une rubrique, ET entre rubriques.
     const q = UI.q.trim().toLowerCase();
     const demCorrespond = (x) => [x.numero, x.objet, x.service, x.statut, x.canal].some((v) => String(v || '').toLowerCase().includes(q));
-    const nbNonTel = lignes.filter((d) => d.c.aTelecharger > 0).length;
+    const svDe = (d, x) => (suivi[d.siren] || {})[x.numero] || {};
+    const aTel = (d, x) => { const t = (UI.tel[d.siren] || {})[x.numero]; const f = (UI.index[d.siren] || {})[x.numero]; return !(t === x.dernierMessage || (!t && f && f.pdf)); };
+    const enr = (d, x) => { const f = (UI.index[d.siren] || {})[x.numero]; return !!((f && f.pdf) || (UI.tel[d.siren] || {})[x.numero]); };
+    // critères « par demande » (la ligne dépliée ne montre que les demandes concernées)
+    const CRIT_DEM = {
+      nonlus: (d, x) => x.nonLu,
+      lus: (d, x) => !x.nonLu,
+      nouveaux: (d, x) => !!x.nouveau,
+      enr: (d, x) => enr(d, x),
+      nontel: (d, x) => aTel(d, x),
+      nontraites: (d, x) => !traiteDe(svDe(d, x), x),
+    };
+    const ETATS = [['nonlus', 'Non lus'], ['nouveaux', 'Nouveaux'], ['lus', 'Lus'], ['enr', 'Enregistrées'], ['nontel', 'Non téléchargés'], ['nontraites', 'Non traités'], ['erreurs', 'En erreur']];
+    const DERNIER = [['', 'Tous'], ['7', '7 j'], ['30', '30 j'], ['365', '1 an']];
+    const etatsDem = [...UI.f.etats].filter((e) => CRIT_DEM[e]);
+    const filtreDem = (d, x) =>
+      (!etatsDem.length || etatsDem.some((e) => CRIT_DEM[e](d, x))) && (!UI.f.statuts.size || UI.f.statuts.has(x.statut || '(sans statut)'));
+    const okDernier = (d) => { if (!UI.f.dernier) return true; const k = cleDate(d.c.dernier); if (!k) return false; return Date.now() - Date.parse(k) <= Number(UI.f.dernier) * 86400000; };
+        const demFiltrees = (d) => (d.demandes || []).filter((x) => filtreDem(d, x));
+    const avecDem = !!(etatsDem.length || UI.f.statuts.size);
+    const okEtatStatut = (d) => {
+      const demOk = demFiltrees(d).length > 0;
+      if (!UI.f.etats.size) return !UI.f.statuts.size || demOk;
+      return (etatsDem.length > 0 && demOk) || (UI.f.etats.has('erreurs') && enErreur(d));
+    };
+    const garde = (d) => okDernier(d) && okEtatStatut(d);
+    // compteurs du panneau : nombre de dossiers (groupes cochés) concernés par chaque case prise seule
+    const nbEtat = (e) => (e === 'erreurs' ? lignes.filter(enErreur).length : lignes.filter((d) => (d.demandes || []).some((x) => CRIT_DEM[e](d, x))).length);
+    const statutsTous = {};
+    for (const d of lignes) for (const x of d.demandes || []) { const k = x.statut || '(sans statut)'; (statutsTous[k] = statutsTous[k] || new Set()).add(d.siren); }
+    const listeStatuts = Object.entries(statutsTous).map(([k, v]) => [k, v.size]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
+    const nbDemandes = (crit) => lignes.reduce((n, d) => n + (d.demandes || []).filter((x) => crit(d, x)).length, 0);
     const enAttente = (x) => /attente/i.test(String(x.statut || ''));
-    const nbAttente = lignes.filter((d) => (d.demandes || []).some(enAttente)).length;
-    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : UI.vue === 'nontel' ? d.c.aTelecharger > 0 : UI.vue === 'attente' ? (d.demandes || []).some(enAttente) : true));
+    const statutsAttente = listeStatuts.map(([k]) => k).filter((k) => /attente/i.test(k));
+    const nbAttente = nbDemandes((d, x) => enAttente(x));
+    const nbNonTel = nbDemandes(CRIT_DEM.nontel);
+    const nbNonTraites = nbDemandes(CRIT_DEM.nontraites);
+    let vis = lignes.filter(garde).map((d) => ({ ...d, demandes: avecDem ? demFiltrees(d) : d.demandes || [], parRecherche: avecDem && demFiltrees(d).length > 0 }));
     vis = vis.map((d) => {
-      if (UI.vue === 'attente') d = { ...d, demandes: (d.demandes || []).filter(enAttente), parRecherche: false };
       if (!q) return { ...d, demVis: d.demandes || [] };
       if ((d.nom || '').toLowerCase().includes(q) || d.siren.includes(q) || (d.groupe || '').toLowerCase().includes(q)) return { ...d, demVis: d.demandes || [] };
       const m = (d.demandes || []).filter(demCorrespond);
       return m.length ? { ...d, demVis: m, parRecherche: true } : null;
     }).filter(Boolean);
+    const actifs = [
+      ...[...choisis].map((g) => ['grp', g, 'Groupe ' + g]),
+      ...[...UI.f.etats].map((e) => ['etat', e, (ETATS.find((x) => x[0] === e) || [e, e])[1]]),
+      ...[...UI.f.statuts].map((st) => ['statut', st, 'Statut : ' + st]),
+      ...(UI.f.dernier ? [['dernier', '', 'Dernier message < ' + (DERNIER.find((x) => x[0] === UI.f.dernier) || ['', ''])[1]]] : []),
+      ...(q ? [['q', '', '« ' + UI.q.trim() + ' »']] : []),
+    ];
     const cmpNom = (a, b) => (a.nom || a.siren).localeCompare(b.nom || b.siren, 'fr');
     const tris = {
       nom: cmpNom,
@@ -1085,30 +1151,47 @@
         <button id="ami-param">⚙ Paramétrage</button>
         <button id="ami-close">Fermer</button></div>
       <div class="ami-wrap">
-        <div class="kpis" style="margin-bottom:16px">
-          <div class="kpi ${nbNonLus ? 'alert' : ''}"><b>${nbNonLus}</b>demande(s) non lue(s), dans ${nbDossiersNL} dossier(s)</div>
-          <div class="kpi"><b>${nbLus}</b>demande(s) lue(s)</div>
-          <div class="kpi"><b>${nbNouveaux}</b>nouveau(x) depuis le scan précédent</div>
-          <div class="kpi"><b>${nbEnr}</b>conversation(s) enregistrée(s)</div>
-          <div class="kpi ${nbErreurs ? 'alert' : ''}"><b>${nbErreurs}</b>dossier(s) en erreur</div>
+        <div class="kpis" style="margin-bottom:14px">
+          ${[
+            ['etat:nonlus', nbNonLus, `non lu(s) · ${nbDossiersNL} dossier(s)`, nbNonLus ? 'alert' : ''],
+            ['etat:lus', nbLus, 'lu(s)'],
+            ['etat:nouveaux', nbNouveaux, 'nouveau(x) depuis le scan précédent'],
+            ['etat:enr', nbEnr, 'enregistrée(s)'],
+            ['etat:nontel', nbNonTel, 'non téléchargée(s)', nbNonTel ? 'warn' : ''],
+            ['attente', nbAttente, 'en attente de traitement'],
+            ['etat:nontraites', nbNonTraites, 'non traitée(s)'],
+            ['etat:erreurs', nbErreurs, 'dossier(s) en erreur', nbErreurs ? 'alert' : ''],
+          ].map(([k, n, l, cls = '']) => {
+            const on = k === 'attente' ? statutsAttente.length > 0 && statutsAttente.every((st) => UI.f.statuts.has(st)) : UI.f.etats.has(k.slice(5));
+            return `<div class="kpi ${cls} ${on ? 'on' : ''}" data-kpi="${k}" title="Cliquer pour filtrer"><b>${n}</b>${l}</div>`;
+          }).join('')}
         </div>
-        <div class="ami-card">
-          <div class="row chips" style="margin-bottom:10px"><b>Groupes :</b>
-            <label class="${choisis.size ? '' : 'on'}"><input type="checkbox" data-grp-sel="" ${choisis.size ? '' : 'checked'}>Toutes les sociétés (${portefeuille.length})</label>
-            ${groupes.map((g) => `<label class="${choisis.has(g) ? 'on' : ''}"><input type="checkbox" data-grp-sel="${esc(g)}" ${choisis.has(g) ? 'checked' : ''}>${esc(g)} (${parGroupe(g)})</label>`).join('')}
-          </div>
-          <div class="row">
-            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${choisis.size} groupe(s) (${pfGroupes.length} société(s))` : `les ${portefeuille.length} sociétés`}`}</button>
+        <div class="ami-flex">
+        <aside class="ami-side">
+          <input type="search" id="ami-q" placeholder="🔎 Société, SIREN, objet, n°…" value="${esc(UI.q)}">
+          <h4>Groupes</h4>
+          ${groupes.map((g) => `<label><span><input type="checkbox" data-grp-sel="${esc(g)}" ${choisis.has(g) ? 'checked' : ''}> ${esc(g)}</span><i>${parGroupe(g)}</i></label>`).join('')}
+          <h4>État</h4>
+          ${ETATS.map(([k, l]) => `<label><span><input type="checkbox" data-etat="${k}" ${UI.f.etats.has(k) ? 'checked' : ''}> ${l}</span><i>${nbEtat(k)}</i></label>`).join('')}
+          <h4>Statut des demandes</h4>
+          ${listeStatuts.map(([k, n]) => `<label><span><input type="checkbox" data-statut="${esc(k)}" ${UI.f.statuts.has(k) ? 'checked' : ''}> ${esc(k)}</span><i>${n}</i></label>`).join('') || '<div class="muted">Aucune demande relevée.</div>'}
+          <h4>Dernier message</h4>
+          <div class="seg">${DERNIER.map(([v, l]) => `<button class="${UI.f.dernier === v ? 'on' : ''}" data-dernier="${v}">${l}</button>`).join('')}</div>
+          <div class="side-scan">
+            <button class="pri" id="ami-scan" ${SCAN.running ? 'disabled' : ''}>${SCAN.running ? 'Scan en cours…' : `🔄 Scanner ${choisis.size ? `${pfGroupes.length} société(s)` : `les ${portefeuille.length} sociétés`}`}</button>
             ${SCAN.running ? '<button id="ami-stop">Arrêter</button>' : ''}
+            <div class="muted small">${choisis.size ? 'Groupes cochés : ' + [...choisis].map(esc).join(', ') : 'Tous les groupes'}</div>
+          </div>
+        </aside>
+        <div class="ami-card ami-main">
+          <div class="row" style="margin-bottom:8px">
             <span class="muted" id="ami-status">${statut}</span>
           </div>
-          ${SCAN.running ? `<div class="bar"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
-        </div>
-        <div class="ami-card">
-          <div class="row chips" style="margin-bottom:10px">
-            <input type="search" id="ami-q" placeholder="Rechercher : société, SIREN, objet, n° de demande, service…" value="${esc(UI.q)}">
-            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['nontel', `Non téléchargés (${nbNonTel})`], ['attente', `En attente de traitement (${nbAttente})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
-            <span class="muted">${vis.length} dossier(s) affiché(s) · cliquer sur une ligne pour voir ses conversations</span>
+          ${SCAN.running ? `<div class="bar" style="margin-bottom:8px"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
+          <div class="row actifs" style="margin-bottom:8px">
+            <b>${vis.length} dossier(s)</b>
+            ${actifs.length ? ' · Filtres : ' + actifs.map(([t, v, l]) => `<span class="fa" data-fa="${t}|${esc(v)}" title="Retirer ce filtre">${esc(l)} ✕</span>`).join('') + ' <a href="#" id="ami-fa-tout">tout effacer</a>' : '<span class="muted">· aucun filtre</span>'}
+            <span style="flex:1"></span>
             <button class="sm" id="ami-tout-ouvrir">Tout déplier</button><button class="sm" id="ami-tout-fermer">Tout replier</button>
           </div>
           <div class="row selbar">
@@ -1121,6 +1204,7 @@
           ${vis.map(ligneDossier).join('') || `<tr><td colspan="11" class="muted">${portefeuille.length ? 'Aucun dossier ne correspond.' : 'Ajoutez des SIREN au portefeuille ci-dessous.'}</td></tr>`}
           </tbody></table>
           ${!destH ? '<p class="err">Aucun dossier de téléchargement : choisissez-le dans ⚙ Paramétrage › Dossier.</p>' : !destOk ? '<p class="err">Les fichiers déjà enregistrés ne sont pas affichés : l\'accès au dossier de téléchargement est à réautoriser (⚙ Paramétrage › Dossier).</p>' : ''}
+        </div>
         </div>
         <p class="muted">Atelier Messagerie impôts · extension ${esc(ATM.extVersion || '')} · modules ${esc(ATM.build || '')}</p>
       </div>
@@ -1169,7 +1253,35 @@
     }));
     let t;
     $('#ami-q').oninput = (e) => { clearTimeout(t); UI.q = e.target.value; t = setTimeout(() => afficherTableau().then(() => { const i = root.querySelector('#ami-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 250); };
-    root.querySelectorAll('[data-vue]').forEach((r) => (r.onchange = () => { UI.vue = r.dataset.vue; afficherTableau(); }));
+    const basculer = (set, v) => { if (set.has(v)) set.delete(v); else set.add(v); };
+    root.querySelectorAll('[data-etat]').forEach((cb) => (cb.onchange = () => { basculer(UI.f.etats, cb.dataset.etat); afficherTableau(); }));
+    root.querySelectorAll('[data-statut]').forEach((cb) => (cb.onchange = () => { basculer(UI.f.statuts, cb.dataset.statut); afficherTableau(); }));
+    root.querySelectorAll('[data-dernier]').forEach((b) => (b.onclick = () => { UI.f.dernier = b.dataset.dernier; afficherTableau(); }));
+    root.querySelectorAll('[data-kpi]').forEach((k) => (k.onclick = () => {
+      const c = k.dataset.kpi;
+      if (c === 'attente') {
+        const tous = statutsAttente.length && statutsAttente.every((st) => UI.f.statuts.has(st));
+        statutsAttente.forEach((st) => (tous ? UI.f.statuts.delete(st) : UI.f.statuts.add(st)));
+      } else basculer(UI.f.etats, c.slice(5));
+      afficherTableau();
+    }));
+    root.querySelectorAll('[data-fa]').forEach((x) => (x.onclick = async () => {
+      const i = x.dataset.fa.indexOf('|');
+      const t = x.dataset.fa.slice(0, i), v = x.dataset.fa.slice(i + 1);
+      if (t === 'grp') await ecrireOptions({ groupesScan: [...choisis].filter((g) => g !== v) });
+      else if (t === 'etat') UI.f.etats.delete(v);
+      else if (t === 'statut') UI.f.statuts.delete(v);
+      else if (t === 'dernier') UI.f.dernier = '';
+      else if (t === 'q') UI.q = '';
+      afficherTableau();
+    }));
+    if ($('#ami-fa-tout')) $('#ami-fa-tout').onclick = async (e) => {
+      e.preventDefault();
+      UI.f = { etats: new Set(), statuts: new Set(), dernier: '' };
+      UI.q = '';
+      await ecrireOptions({ groupesScan: [] });
+      afficherTableau();
+    };
     root.querySelectorAll('th[data-tri]').forEach((h) => (h.onclick = () => { UI.tri = h.dataset.tri; afficherTableau(); }));
     $('#ami-tout-ouvrir').onclick = () => { vis.forEach((d) => (d.demandes || []).length && UI.ouverts.add(d.siren)); afficherTableau(); };
     $('#ami-tout-fermer').onclick = () => { UI.ouverts.clear(); afficherTableau(); };

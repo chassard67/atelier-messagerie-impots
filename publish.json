@@ -8,11 +8,11 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.5.2",
+    "version": "1.6.0",
     "date": "2026-12-09",
     "notes": [
-      "Filtre « En attente de traitement » : dossiers ayant des demandes à ce statut (seules ces demandes sont dépliées).",
-      "Texte d'explication sous le bouton Scanner retiré ; fenêtre Paramétrage en pleine hauteur."
+      "Panneau de filtres à gauche : recherche, groupes, état (non lus, nouveaux, lus, enregistrées, non téléchargés, non traités, en erreur), statut des demandes et date du dernier message, avec le nombre de dossiers en face ; bouton Scanner dans le panneau.",
+      "Les vignettes du haut sont cliquables et activent le filtre correspondant ; rappel des filtres actifs au-dessus du tableau, chacun retirable, et « tout effacer »."
     ]
   },
   "defaultMatches": [
@@ -96,6 +96,14 @@
   ],
   "connect": [],
   "versions": [
+    {
+      "version": "1.6.0",
+      "date": "2026-12-09",
+      "notes": [
+        "Panneau de filtres à gauche : recherche, groupes, état (non lus, nouveaux, lus, enregistrées, non téléchargés, non traités, en erreur), statut des demandes et date du dernier message, avec le nombre de dossiers en face ; bouton Scanner dans le panneau.",
+        "Les vignettes du haut sont cliquables et activent le filtre correspondant ; rappel des filtres actifs au-dessus du tableau, chacun retirable, et « tout effacer »."
+      ]
+    },
     {
       "version": "1.5.2",
       "date": "2026-12-09",
