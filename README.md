@@ -10,7 +10,7 @@ Publication : https://atelier-messagerie-impots.chassard.org/ (GitHub Pages du d
 
 | Module | Rôle |
 |---|---|
-| `messagerie-scan` | **Mes services** (`/mire/accueil.do`) : bouton « 📬 Messagerie du portefeuille » → tableau de bord plein écran. Portefeuille de SIREN rangés en **groupes de sociétés** ; un seul filtre de groupes (mémorisé) pour l'affichage, les CSV et le **scan manuel**. **Tableau par dossier** : non lus (en gras), lus, total, dernier message, conversations enregistrées ; un clic déplie toutes les conversations du dossier. Recherche plein texte, vues Tous / Avec non lus / En erreur. Toutes les pages de « Mes échanges » sont lues. **Téléchargement des conversations** dans un dossier du poste choisi une fois (sous-dossier contenant le SIREN, sinon « Nom - SIREN ») : un PDF par conversation et les pièces jointes à côté ; automatique au scan pour les conversations **lues** nouvelles ou modifiées, sur demande (avec confirmation) pour les **non lues**. Bouton **Télécharger les conversations de la sélection** (dossiers cochés ; non lues seulement sur option, avec confirmation). **Voir le PDF** / pièces jointes : ouverts dans un onglet depuis ce dossier. **Export CSV** par dossier, des non lus ou de toutes les demandes. |
+| `messagerie-scan` | **Mes services** (`/mire/accueil.do`) : bouton « 📬 Messagerie du portefeuille » → tableau de bord plein écran : groupes de sociétés (un filtre unique pour l'affichage, les CSV et le scan), scan de tout le portefeuille ou **d'une seule société**, tableau par dossier (non lus en gras, lus, total, dernier message, enregistrées, « N à télécharger »), lignes dépliables avec toutes les conversations, **suivi par demande** (vue, lue, enregistrée, case « traité », commentaire), Voir le PDF / pièces jointes, téléchargement d'une sélection de dossiers (non lues seulement sur option, avec confirmation). Fenêtre **⚙ Paramétrage** : dossier de téléchargement, exports CSV, portefeuille (SIREN et groupes), **sauvegarde** automatique des réglages (`_Atelier/atelier-messagerie-reglages.json` + une copie par jour) et restauration, **historique** 12 mois (aussi dans `_Atelier/historique.csv`), **versions**. |
 | `messagerie-export-pdf` | **Mes échanges** : cases à cocher, export PDF des demandes choisies (métadonnées, messages, pièces jointes fusionnées). Repris du script Tampermonkey v1.6. |
 | `dossiers-liste` | Choix du dossier : toute la liste en tableau compact, recherche par nom ou SIREN, ouverture directe. |
 | `siren-recherche` | Espace opale_usager : champ « Rechercher une société » qui remplit le SIREN. |
@@ -38,7 +38,7 @@ Le scan change le **dossier en cours** de la session (comme un choix de dossier 
 
 ## Données
 
-Portefeuille et résultats sont stockés dans `chrome.storage.local` **de ce poste uniquement** (clés `us:ami-portefeuille`, `us:ami-options`, `us:ami-telecharges`,
+Portefeuille et résultats sont stockés dans `chrome.storage.local` **de ce poste uniquement** (clés `us:ami-portefeuille`, `us:ami-options`, `us:ami-telecharges`, `us:ami-suivi`, `us:ami-historique`,
 `us:ami-resultats`). Rien n'est envoyé ailleurs qu'à impots.gouv.fr ; le dépôt ne contient aucun SIREN ni donnée client.
 Aucun identifiant n'est géré : il faut être connecté à l'espace professionnel avant de scanner.
 
