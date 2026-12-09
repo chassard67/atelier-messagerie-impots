@@ -8,10 +8,11 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.5.1",
+    "version": "1.5.2",
     "date": "2026-12-09",
     "notes": [
-      "La case « traité » est cochée d'office quand le statut de la demande est « Terminé » ou « Demande traitée » ; on peut toujours la décocher."
+      "Filtre « En attente de traitement » : dossiers ayant des demandes à ce statut (seules ces demandes sont dépliées).",
+      "Texte d'explication sous le bouton Scanner retiré ; fenêtre Paramétrage en pleine hauteur."
     ]
   },
   "defaultMatches": [
@@ -95,6 +96,14 @@
   ],
   "connect": [],
   "versions": [
+    {
+      "version": "1.5.2",
+      "date": "2026-12-09",
+      "notes": [
+        "Filtre « En attente de traitement » : dossiers ayant des demandes à ce statut (seules ces demandes sont dépliées).",
+        "Texte d'explication sous le bouton Scanner retiré ; fenêtre Paramétrage en pleine hauteur."
+      ]
+    },
     {
       "version": "1.5.1",
       "date": "2026-12-09",

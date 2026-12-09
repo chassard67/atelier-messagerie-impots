@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.5.1
+// @version      1.5.2
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,7 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.5.2 (2026-12-09) : vue « En attente de traitement » ; texte d'explication retiré ; fenêtre Paramétrage pleine hauteur.
 //   1.5.1 (2026-12-09) : « traité » coché d'office quand le statut est « Terminé » ou « Demande traitée » (modifiable).
 //   1.5.0 (2026-12-09) : bouton « Scanner » par société ; fenêtre ⚙ Paramétrage (dossier, CSV, portefeuille, sauvegarde,
 //                        historique, versions) ; historique 12 mois + _Atelier/historique.csv ; suivi par demande
@@ -57,7 +58,7 @@
   const K_HISTO = 'ami-historique';
   const K_SUIVI = 'ami-suivi';
   const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
-  const VERSION = '1.5.1';
+  const VERSION = '1.5.2';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -898,14 +899,14 @@
   #ami-root td.trt label{white-space:nowrap;cursor:pointer}
   #ami-root input.com{width:100%;margin-top:4px;padding:3px 6px;border:1px solid #ccc;border-radius:4px;font:12px inherit}
   #ami-root table.dems tr.traite>td{background:#f3faf5}
-  #ami-param-ov{position:fixed;inset:0;background:rgba(0,0,30,.45);z-index:5;display:flex;align-items:flex-start;justify-content:center;padding:40px 20px;overflow:auto}
-  #ami-root .ami-modal{background:#fff;border-radius:10px;width:min(1100px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+  #ami-param-ov{position:fixed;inset:0;background:rgba(0,0,30,.45);z-index:5;display:flex;align-items:flex-start;justify-content:center;padding:16px 20px;overflow:auto}
+  #ami-root .ami-modal{background:#fff;border-radius:10px;width:min(1100px,100%);height:calc(100vh - 32px);display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.35)}
   #ami-root .ami-mhead{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #eee}
   #ami-root .ami-mhead h2{margin:0}
   #ami-root .ami-tabs{display:flex;gap:4px;padding:10px 20px 0;border-bottom:1px solid #ddd;flex-wrap:wrap}
   #ami-root .ami-tabs button{border:1px solid #ddd;border-bottom:0;border-radius:6px 6px 0 0;background:#f6f6f6;color:#333}
   #ami-root .ami-tabs button.on{background:#000091;color:#fff;border-color:#000091}
-  #ami-root .ami-mbody{padding:16px 20px 20px;max-height:calc(100vh - 220px);overflow:auto}
+  #ami-root .ami-mbody{padding:16px 20px 20px;flex:1;min-height:0;overflow:auto}
   #ami-root table.histo th{position:static;cursor:default}
   #ami-root table.histo td{font-size:12px}
   #ami-root tr.h-erreur td{color:#c9191e}
@@ -1004,8 +1005,11 @@
     const q = UI.q.trim().toLowerCase();
     const demCorrespond = (x) => [x.numero, x.objet, x.service, x.statut, x.canal].some((v) => String(v || '').toLowerCase().includes(q));
     const nbNonTel = lignes.filter((d) => d.c.aTelecharger > 0).length;
-    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : UI.vue === 'nontel' ? d.c.aTelecharger > 0 : true));
+    const enAttente = (x) => /attente/i.test(String(x.statut || ''));
+    const nbAttente = lignes.filter((d) => (d.demandes || []).some(enAttente)).length;
+    let vis = lignes.filter((d) => (UI.vue === 'nonlus' ? d.c.nonLus > 0 : UI.vue === 'erreurs' ? enErreur(d) : UI.vue === 'nontel' ? d.c.aTelecharger > 0 : UI.vue === 'attente' ? (d.demandes || []).some(enAttente) : true));
     vis = vis.map((d) => {
+      if (UI.vue === 'attente') d = { ...d, demandes: (d.demandes || []).filter(enAttente), parRecherche: false };
       if (!q) return { ...d, demVis: d.demandes || [] };
       if ((d.nom || '').toLowerCase().includes(q) || d.siren.includes(q) || (d.groupe || '').toLowerCase().includes(q)) return { ...d, demVis: d.demandes || [] };
       const m = (d.demandes || []).filter(demCorrespond);
@@ -1099,12 +1103,11 @@
             <span class="muted" id="ami-status">${statut}</span>
           </div>
           ${SCAN.running ? `<div class="bar"><i style="width:${SCAN.total ? (100 * SCAN.fait) / SCAN.total : 0}%"></i></div>` : ''}
-          <p class="muted" style="margin:10px 0 0">Les groupes cochés servent à la fois à l'affichage, aux exports CSV et au scan. Le scan lit la liste « Mes échanges » de chaque dossier (toutes les pages) sans ouvrir les conversations non lues : rien n'est marqué comme lu. ${opts.telechargerLus ? 'Les conversations déjà lues, nouvelles ou modifiées, sont enregistrées dans le dossier de destination.' : ''} Il change le dossier en cours de la session, comme un choix de dossier à la main.</p>
         </div>
         <div class="ami-card">
           <div class="row chips" style="margin-bottom:10px">
             <input type="search" id="ami-q" placeholder="Rechercher : société, SIREN, objet, n° de demande, service…" value="${esc(UI.q)}">
-            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['nontel', `Non téléchargés (${nbNonTel})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
+            ${[['tous', `Tous (${lignes.length})`], ['nonlus', `Avec non lus (${nbDossiersNL})`], ['nontel', `Non téléchargés (${nbNonTel})`], ['attente', `En attente de traitement (${nbAttente})`], ['erreurs', `En erreur (${nbErreurs})`]].map(([v, l]) => `<label class="${UI.vue === v ? 'on' : ''}"><input type="radio" name="ami-vue" data-vue="${v}" ${UI.vue === v ? 'checked' : ''}>${l}</label>`).join('')}
             <span class="muted">${vis.length} dossier(s) affiché(s) · cliquer sur une ligne pour voir ses conversations</span>
             <button class="sm" id="ami-tout-ouvrir">Tout déplier</button><button class="sm" id="ami-tout-fermer">Tout replier</button>
           </div>
@@ -1243,7 +1246,7 @@
 
   // Statut de clôture côté impots.gouv (« Terminé », « Demande traitée ») : « traité » coché par défaut,
   // tant que l'utilisateur n'a pas lui-même coché ou décoché la case.
-  const estTermine = (statut) => /termin|trait[ée]/i.test(String(statut || ''));
+  const estTermine = (statut) => { const t = String(statut || ''); return !/attente/i.test(t) && /termin|demande trait[ée]e/i.test(t); };
   const traiteDe = (sv, x) => (typeof sv.traite === 'boolean' ? sv.traite : estTermine(x.statut));
   const fmtJour = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '');
 
