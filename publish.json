@@ -8,14 +8,10 @@
   "announcement": null,
   "licenceRequired": false,
   "release": {
-    "version": "1.5.0",
+    "version": "1.5.1",
     "date": "2026-12-09",
     "notes": [
-      "Bouton « Scanner » sur chaque société.",
-      "Fenêtre ⚙ Paramétrage : dossier de téléchargement, exports CSV, portefeuille (SIREN et groupes), sauvegarde, historique, versions. La fenêtre principale ne garde que le tableau de bord.",
-      "Historique daté des scans, téléchargements, nouveaux messages, passages en lu, erreurs (12 mois), filtrable et exportable ; journal _Atelier/historique.csv dans le dossier des messages.",
-      "Suivi par demande : vue le, lue le, enregistrée le ; case « traité » et commentaire.",
-      "Sauvegarde automatique des réglages dans _Atelier/atelier-messagerie-reglages.json (+ une copie datée par jour), restauration depuis ce fichier ou une copie."
+      "La case « traité » est cochée d'office quand le statut de la demande est « Terminé » ou « Demande traitée » ; on peut toujours la décocher."
     ]
   },
   "defaultMatches": [
@@ -99,6 +95,13 @@
   ],
   "connect": [],
   "versions": [
+    {
+      "version": "1.5.1",
+      "date": "2026-12-09",
+      "notes": [
+        "La case « traité » est cochée d'office quand le statut de la demande est « Terminé » ou « Demande traitée » ; on peut toujours la décocher."
+      ]
+    },
     {
       "version": "1.5.0",
       "date": "2026-12-09",

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.5.0
+// @version      1.5.1
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -9,6 +9,7 @@
 // @noframes
 // ==/UserScript==
 // CHANGELOG
+//   1.5.1 (2026-12-09) : « traité » coché d'office quand le statut est « Terminé » ou « Demande traitée » (modifiable).
 //   1.5.0 (2026-12-09) : bouton « Scanner » par société ; fenêtre ⚙ Paramétrage (dossier, CSV, portefeuille, sauvegarde,
 //                        historique, versions) ; historique 12 mois + _Atelier/historique.csv ; suivi par demande
 //                        (vue, lue, enregistrée, traitée, commentaire) ; sauvegarde automatique des réglages en JSON
@@ -56,7 +57,7 @@
   const K_HISTO = 'ami-historique';
   const K_SUIVI = 'ami-suivi';
   const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
-  const VERSION = '1.5.0';
+  const VERSION = '1.5.1';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -809,7 +810,7 @@
           const f = idx[x.numero];
           const ok = (f && f.pdf) || (tel[p.siren] || {})[x.numero];
           const sv = ((UI.suivi || {})[p.siren] || {})[x.numero] || {};
-          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', fmt(sv.vu), fmt(sv.lu), fmt(sv.enr), sv.traite ? 'oui' : '', fmt(sv.traiteLe), sv.com || '', lien]);
+          lignes.push([fmt(d.lu), g, d.siren, d.nom, x.numero, x.objet, nettoyerObjet(x.service || ''), x.canal, x.statut, x.dateCreation, x.dernierMessage, x.nonLu ? 'oui' : 'non', x.nouveau ? 'oui' : '', ok ? 'oui' : 'non', f && f.pdf ? f.pdf : '', fmt(sv.vu), fmt(sv.lu), fmt(sv.enr), traiteDe(sv, x) ? 'oui' : '', fmt(sv.traiteLe), sv.com || '', lien]);
         }
       }
     }
@@ -1039,12 +1040,14 @@
         : !aJour ? `<button class="sm" data-dl="${esc(d.siren)}|${esc(x.numero)}|0" title="Enregistre la conversation en PDF avec ses pièces jointes">⬇ ${f && f.pdf ? 'Mettre à jour' : 'Télécharger'}</button>` : '';
       const sv = (suivi[d.siren] || {})[x.numero] || {};
       const dates = [sv.vu && 'vue le ' + fmtJour(sv.vu), sv.lu && 'lue le ' + fmtJour(sv.lu), sv.enr && 'enregistrée le ' + fmtJour(sv.enr)].filter(Boolean);
-      return `<tr class="${x.nonLu ? 'unread' : ''} ${sv.traite ? 'traite' : ''}">
+      const trt = traiteDe(sv, x);
+      const auto = trt && typeof sv.traite !== 'boolean';
+      return `<tr class="${x.nonLu ? 'unread' : ''} ${trt ? 'traite' : ''}">
         <td>${x.nonLu ? '<span class="pill red">non lu</span>' : '<span class="pill">lu</span>'}${x.nouveau ? ' <span class="pill new">nouveau</span>' : ''}${dates.length ? `<div class="suivi">${dates.map(esc).join('<br>')}</div>` : ''}</td>
         <td>${esc(x.numero)}</td><td>${esc(x.objet)}</td><td>${esc(nettoyerObjet(x.service || ''))}</td><td>${esc(x.statut)}</td>
         <td>${esc(x.dateCreation)}</td><td>${esc(x.dernierMessage)}</td>
         <td class="fich">${fichiers}${dl}</td>
-        <td class="trt"><label title="Marquer la demande comme traitée"><input type="checkbox" data-traite="${esc(d.siren)}|${esc(x.numero)}" ${sv.traite ? 'checked' : ''}> traité</label>${sv.traite && sv.traiteLe ? `<div class="suivi">le ${esc(fmtJour(sv.traiteLe))}</div>` : ''}
+        <td class="trt"><label title="Marquer la demande comme traitée"><input type="checkbox" data-traite="${esc(d.siren)}|${esc(x.numero)}" ${trt ? 'checked' : ''}> traité</label>${auto ? `<div class="suivi">d'office : statut « ${esc(x.statut)} »</div>` : trt && sv.traiteLe ? `<div class="suivi">le ${esc(fmtJour(sv.traiteLe))}</div>` : ''}
           <input class="com" data-com="${esc(d.siren)}|${esc(x.numero)}" value="${esc(sv.com || '')}" placeholder="Commentaire…"></td></tr>`;
     };
     const ligneDossier = (d) => {
@@ -1238,6 +1241,10 @@
   }
 
 
+  // Statut de clôture côté impots.gouv (« Terminé », « Demande traitée ») : « traité » coché par défaut,
+  // tant que l'utilisateur n'a pas lui-même coché ou décoché la case.
+  const estTermine = (statut) => /termin|trait[ée]/i.test(String(statut || ''));
+  const traiteDe = (sv, x) => (typeof sv.traite === 'boolean' ? sv.traite : estTermine(x.statut));
   const fmtJour = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : '');
 
   // ---------------------------------------------------------------------------
