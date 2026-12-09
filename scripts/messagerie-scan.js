@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Messagerie : messages non lus du portefeuille
 // @namespace    https://nicolas.chassard/atelier-messagerie-impots
-// @version      1.6.1
+// @version      1.6.2
 // @description  Tableau de bord des demandes avec message non lu (« Mes échanges ») pour une liste de SIREN classés en groupes, téléchargement des conversations (PDF + pièces jointes) dans un dossier du poste, export CSV.
 // @author       Nicolas
 // @match        https://cfspro.impots.gouv.fr/mire/accueil.do*
@@ -63,7 +63,7 @@
   const K_HISTO = 'ami-historique';
   const K_SUIVI = 'ami-suivi';
   const K_SAUVEGARDE = 'ami-derniere-sauvegarde';
-  const VERSION = '1.6.1';
+  const VERSION = '1.6.2';
   const PAUSE_MS = 800;
   const MAX_DEMANDES = 1000; // garde-fou : 20 pages de 50
   const PAUSE_PJ_MS = 1500; // le serveur de la messagerie sature si les téléchargements s'enchaînent trop vite
@@ -949,8 +949,12 @@
   #ami-root .actifs .fa:hover{background:#dfe2ff}
   #ami-fab{position:fixed;right:18px;bottom:96px;z-index:2147482000;background:#000091;color:#fff;border:0;border-radius:24px;padding:10px 16px;font:600 14px system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer}
   #ami-head-li{display:flex;align-items:center}
-  #ami-head-btn{font-weight:700}
-  #ami-head-btn .ami-nb{background:#c9191e;color:#fff;border-radius:10px;padding:0 7px;margin-left:6px;font-size:.85em}
+  #ami-head-li{margin-right:8px}
+  #ami-head-btn{background:#000091 !important;color:#fff !important;font-weight:700 !important;border-radius:6px !important;padding:6px 14px !important;box-shadow:0 2px 8px rgba(0,0,145,.35) !important;min-height:auto !important;cursor:pointer}
+  #ami-head-btn:hover{background:#1212ff !important}
+  #ami-head-btn::before,#ami-head-btn::after{display:none !important}
+  #ami-head-btn .ami-nb{background:#c9191e;color:#fff;border-radius:10px;padding:0 7px;margin-left:8px;font-size:.85em}
+  #ami-head-btn .ami-nb.zero{background:#fff;color:#000091}
   #ami-fab b{background:#c9191e;border-radius:10px;padding:0 7px;margin-left:6px}
   `;
   function styles() {
@@ -1623,8 +1627,8 @@
     styles();
     const res = await lireResultats();
     const n = Object.values(res.dossiers || {}).reduce((s, d) => s + (d.nonLus || 0), 0);
-    const titre = res.at ? 'Dernier scan : ' + fmt(res.at) : 'Jamais scanné';
-    const contenu = '📬 Messagerie du portefeuille' + (n ? `<b class="ami-nb">${n}</b>` : '');
+    const titre = 'Ouvrir le tableau de bord de la messagerie — ' + (res.at ? 'dernier scan : ' + fmt(res.at) : 'jamais scanné');
+    const contenu = '📬 Messagerie du portefeuille' + `<b class="ami-nb${n ? '' : ' zero'}" title="non lus">${n}</b>`;
     const clic = () => { history.replaceState(null, '', HASH); ouvrir(); };
     const gerer = [...document.querySelectorAll('header a, header button')].find((e) => /Gérer mon espace/.test(e.textContent));
     const li = gerer && gerer.closest('li');
@@ -1637,7 +1641,6 @@
         h = document.createElement('button');
         h.id = 'ami-head-btn';
         h.type = 'button';
-        h.className = 'fr-btn';
         nli.appendChild(h);
         li.parentNode.insertBefore(nli, li);
       }
